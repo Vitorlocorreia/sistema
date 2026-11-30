@@ -24,6 +24,21 @@ import { C } from '@/lib/tokens'
 import { toast } from '@/components/Toast'
 import { supabase } from '@/lib/supabase'
 
+function parseMoedaBR(val: string | number | null | undefined): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0
+  if (!val) return 0
+  const str = String(val).replace(/R\$/gi, '').replace(/\s/g, '').trim()
+  if (!str) return 0
+  let normalized = str
+  if (str.includes(',')) {
+    normalized = str.replace(/\./g, '').replace(',', '.')
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(str)) {
+    normalized = str.replace(/\./g, '')
+  }
+  const num = parseFloat(normalized)
+  return Number.isFinite(num) ? num : 0
+}
+
 export interface MedicaoMensalItem {
   id: string
   mes_indice: number
@@ -68,16 +83,20 @@ export function SuprimentoContratoTab({
   const [fornecedorNome, setFornecedorNome] = useState<string>(item.fornecedor || '')
   const [dataInicio, setDataInicio] = useState<string>(item.data_inicio || item.dados_contrato?.data_inicio || (item.created_at ? item.created_at.slice(0, 10) : ''))
   const [dataTermino, setDataTermino] = useState<string>(item.data_termino || item.dados_contrato?.data_termino || '')
-  const [valorTotal, setValorTotal] = useState<string>(item.valor ? String(item.valor) : '')
-  const [valorMensal, setValorMensal] = useState<string>(item.valor_mensal ? String(item.valor_mensal) : '')
+  const [valorTotal, setValorTotal] = useState<string>(item.valor ? Number(item.valor).toFixed(2).replace('.', ',') : '')
+  const [valorMensal, setValorMensal] = useState<string>(item.valor_mensal ? Number(item.valor_mensal).toFixed(2).replace('.', ',') : '')
+  const [draftValoresMedidos, setDraftValoresMedidos] = useState<Record<string, string>>({})
+  const [draftTextosMedicao, setDraftTextosMedicao] = useState<Record<string, { mes_ano?: string; nota_fiscal?: string }>>({})
 
   useEffect(() => {
     setEmpresaId(item.empresa_id || item.dados_contrato?.empresa_id || empresas[0]?.id || '')
     setFornecedorNome(item.fornecedor || '')
     setDataInicio(item.data_inicio || item.dados_contrato?.data_inicio || (item.created_at ? item.created_at.slice(0, 10) : ''))
     setDataTermino(item.data_termino || item.dados_contrato?.data_termino || '')
-    setValorTotal(item.valor ? String(item.valor) : '')
-    setValorMensal(item.valor_mensal ? String(item.valor_mensal) : '')
+    setValorTotal(item.valor ? Number(item.valor).toFixed(2).replace('.', ',') : '')
+    setValorMensal(item.valor_mensal ? Number(item.valor_mensal).toFixed(2).replace('.', ',') : '')
+    setDraftValoresMedidos({})
+    setDraftTextosMedicao({})
   }, [item?.id])
 
   // Lista de Medições Mensais
@@ -101,8 +120,8 @@ export function SuprimentoContratoTab({
     const lista: MedicaoMensalItem[] = []
     let indice = 1
     
-    const vTotalNum = parseFloat(valorTotal.replace(',', '.')) || 0
-    const vMensalNum = parseFloat(valorMensal.replace(',', '.')) || 0
+    const vTotalNum = parseMoedaBR(valorTotal)
+    const vMensalNum = parseMoedaBR(valorMensal)
     const totalMesesProj = Math.max(1, (fimAno - ano) * 12 + (fimMes - mes) + 1)
     const vPrevistoPadrao = vMensalNum || (vTotalNum > 0 ? Math.round((vTotalNum / totalMesesProj) * 100) / 100 : 0)
 
@@ -133,23 +152,29 @@ export function SuprimentoContratoTab({
   }, [item?.acompanhamento_mensal, item?.dados_contrato, dataInicio, dataTermino, valorTotal, valorMensal])
 
   // Cálculos Financeiros e de Vigência
-  const totalContratadoNum = parseFloat(valorTotal.replace(',', '.')) || (item.valor || 0)
+  const totalContratadoNum = parseMoedaBR(valorTotal) || (item.valor || 0)
   const totalMedidoOuPago = useMemo(() => {
     return medicoes.reduce((acc, m) => {
       if (m.status === 'medido' || m.status === 'pago') {
-        const val = m.valor_medido != null ? m.valor_medido : m.valor_previsto
+        const draftStr = draftValoresMedidos[m.id]
+        const val = draftStr !== undefined
+          ? (draftStr.trim() ? parseMoedaBR(draftStr) : 0)
+          : (m.valor_medido != null ? m.valor_medido : m.valor_previsto)
         return acc + (val || 0)
       }
       return acc
     }, 0)
-  }, [medicoes])
+  }, [medicoes, draftValoresMedidos])
 
   const totalPagoEfetivo = useMemo(() => {
     return medicoes.filter(m => m.status === 'pago').reduce((acc, m) => {
-      const val = m.valor_medido != null ? m.valor_medido : m.valor_previsto
+      const draftStr = draftValoresMedidos[m.id]
+      const val = draftStr !== undefined
+        ? (draftStr.trim() ? parseMoedaBR(draftStr) : 0)
+        : (m.valor_medido != null ? m.valor_medido : m.valor_previsto)
       return acc + (val || 0)
     }, 0)
-  }, [medicoes])
+  }, [medicoes, draftValoresMedidos])
 
   const saldoRestante = Math.max(0, totalContratadoNum - totalMedidoOuPago)
 
@@ -229,8 +254,8 @@ export function SuprimentoContratoTab({
   async function handleSalvarDadosContrato() {
     setSalvando(true)
     try {
-      const vTot = parseFloat(valorTotal.replace(',', '.')) || null
-      const vMen = parseFloat(valorMensal.replace(',', '.')) || null
+      const vTot = parseMoedaBR(valorTotal) || null
+      const vMen = parseMoedaBR(valorMensal) || null
       const emp = empresas.find(e => e.id === empresaId)
       const empNome = emp ? (emp.nome_fantasia || emp.razao_social) : ''
 
@@ -294,6 +319,33 @@ export function SuprimentoContratoTab({
     }
   }
 
+  function extrairDraftsPendentes(m: MedicaoMensalItem): Partial<MedicaoMensalItem> {
+    const extra: Partial<MedicaoMensalItem> = {}
+    if (draftValoresMedidos[m.id] !== undefined) {
+      const raw = draftValoresMedidos[m.id].trim()
+      extra.valor_medido = raw ? parseMoedaBR(raw) : null
+    }
+    const txt = draftTextosMedicao[m.id]
+    if (txt?.mes_ano !== undefined) extra.mes_ano = txt.mes_ano
+    if (txt?.nota_fiscal !== undefined) extra.nota_fiscal = txt.nota_fiscal
+    return extra
+  }
+
+  function limparDraftLinha(medicaoId: string) {
+    setDraftValoresMedidos(prev => {
+      if (!(medicaoId in prev)) return prev
+      const next = { ...prev }
+      delete next[medicaoId]
+      return next
+    })
+    setDraftTextosMedicao(prev => {
+      if (!(medicaoId in prev)) return prev
+      const next = { ...prev }
+      delete next[medicaoId]
+      return next
+    })
+  }
+
   // Atualizar Medição Específica
   async function handleAtualizarMedicao(medicaoId: string, updates: Partial<MedicaoMensalItem>) {
     const novaLista = medicoes.map(m => m.id === medicaoId ? { ...m, ...updates } : m)
@@ -335,7 +387,7 @@ export function SuprimentoContratoTab({
       id: `mes-${proximoIndice}-${Date.now()}`,
       mes_indice: proximoIndice,
       mes_ano: `Parcela Extra #${proximoIndice}`,
-      valor_previsto: parseFloat(valorMensal.replace(',', '.')) || 0,
+      valor_previsto: parseMoedaBR(valorMensal),
       valor_medido: null,
       status: 'previsto',
       nota_fiscal: '',
@@ -841,8 +893,28 @@ export function SuprimentoContratoTab({
                           fontSize: 11,
                           width: 85
                         }}
-                        value={m.mes_ano}
-                        onChange={e => handleAtualizarMedicao(m.id, { mes_ano: e.target.value })}
+                        value={draftTextosMedicao[m.id]?.mes_ano ?? m.mes_ano}
+                        onChange={e =>
+                          setDraftTextosMedicao(prev => ({
+                            ...prev,
+                            [m.id]: { ...prev[m.id], mes_ano: e.target.value }
+                          }))
+                        }
+                        onBlur={() => {
+                          const novoMes = draftTextosMedicao[m.id]?.mes_ano
+                          if (novoMes !== undefined && novoMes !== m.mes_ano) {
+                            handleAtualizarMedicao(m.id, { mes_ano: novoMes })
+                          }
+                          setDraftTextosMedicao(prev => {
+                            if (!prev[m.id]) return prev
+                            const next = { ...prev, [m.id]: { ...prev[m.id] } }
+                            delete next[m.id].mes_ano
+                            return next
+                          })
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                        }}
                       />
                     </td>
                     <td style={{ padding: '8px 6px', fontFamily: 'monospace', color: C.inkSoft }}>
@@ -850,8 +922,10 @@ export function SuprimentoContratoTab({
                     </td>
                     <td style={{ padding: '8px 6px' }}>
                       <input
+                        type="text"
+                        inputMode="decimal"
                         style={{
-                          width: 95,
+                          width: 112,
                           background: 'rgba(255, 255, 255, 0.04)',
                           border: `1px solid ${C.border}`,
                           color: isMedido || isPago ? '#10B981' : C.ink,
@@ -861,11 +935,44 @@ export function SuprimentoContratoTab({
                           padding: '3px 6px',
                           borderRadius: 3
                         }}
-                        placeholder="R$ medido..."
-                        value={m.valor_medido != null ? m.valor_medido : ''}
+                        placeholder="Ex: 15.893,45"
+                        value={
+                          draftValoresMedidos[m.id] !== undefined
+                            ? draftValoresMedidos[m.id]
+                            : m.valor_medido != null
+                            ? m.valor_medido.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            : ''
+                        }
+                        onFocus={() => {
+                          if (draftValoresMedidos[m.id] === undefined) {
+                            setDraftValoresMedidos(prev => ({
+                              ...prev,
+                              [m.id]: m.valor_medido != null ? Number(m.valor_medido).toFixed(2).replace('.', ',') : ''
+                            }))
+                          }
+                        }}
                         onChange={e => {
-                          const val = e.target.value ? parseFloat(e.target.value.replace(',', '.')) : null
-                          handleAtualizarMedicao(m.id, { valor_medido: val })
+                          setDraftValoresMedidos(prev => ({
+                            ...prev,
+                            [m.id]: e.target.value
+                          }))
+                        }}
+                        onBlur={() => {
+                          const raw = draftValoresMedidos[m.id]
+                          if (raw !== undefined) {
+                            const parsed = raw.trim() ? parseMoedaBR(raw) : null
+                            if (parsed !== (m.valor_medido ?? null)) {
+                              handleAtualizarMedicao(m.id, { valor_medido: parsed })
+                            }
+                            setDraftValoresMedidos(prev => {
+                              const next = { ...prev }
+                              delete next[m.id]
+                              return next
+                            })
+                          }
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
                         }}
                       />
                     </td>
@@ -894,8 +1001,28 @@ export function SuprimentoContratoTab({
                           borderRadius: 3
                         }}
                         placeholder="Nº da NF ou detalhes..."
-                        value={m.nota_fiscal || ''}
-                        onChange={e => handleAtualizarMedicao(m.id, { nota_fiscal: e.target.value })}
+                        value={draftTextosMedicao[m.id]?.nota_fiscal ?? (m.nota_fiscal || '')}
+                        onChange={e =>
+                          setDraftTextosMedicao(prev => ({
+                            ...prev,
+                            [m.id]: { ...prev[m.id], nota_fiscal: e.target.value }
+                          }))
+                        }
+                        onBlur={() => {
+                          const novaNf = draftTextosMedicao[m.id]?.nota_fiscal
+                          if (novaNf !== undefined && novaNf !== (m.nota_fiscal || '')) {
+                            handleAtualizarMedicao(m.id, { nota_fiscal: novaNf })
+                          }
+                          setDraftTextosMedicao(prev => {
+                            if (!prev[m.id]) return prev
+                            const next = { ...prev, [m.id]: { ...prev[m.id] } }
+                            delete next[m.id].nota_fiscal
+                            return next
+                          })
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                        }}
                       />
                     </td>
                     <td style={{ padding: '8px 6px', textAlign: 'right' }}>
@@ -903,10 +1030,18 @@ export function SuprimentoContratoTab({
                         {!isMedido && !isPago && (
                           <button
                             type="button"
-                            onClick={() => handleAtualizarMedicao(m.id, {
-                              status: 'medido',
-                              valor_medido: m.valor_medido != null ? m.valor_medido : m.valor_previsto
-                            })}
+                            onClick={() => {
+                              const pendentes = extrairDraftsPendentes(m)
+                              limparDraftLinha(m.id)
+                              handleAtualizarMedicao(m.id, {
+                                ...pendentes,
+                                status: 'medido',
+                                valor_medido:
+                                  pendentes.valor_medido !== undefined
+                                    ? pendentes.valor_medido
+                                    : (m.valor_medido != null ? m.valor_medido : m.valor_previsto)
+                              })
+                            }}
                             style={{
                               border: 'none',
                               background: 'rgba(245, 158, 11, 0.15)',
@@ -925,7 +1060,11 @@ export function SuprimentoContratoTab({
                         {isMedido && !isPago && (
                           <button
                             type="button"
-                            onClick={() => handleAtualizarMedicao(m.id, { status: 'pago', pago_em: new Date().toISOString() })}
+                            onClick={() => {
+                              const pendentes = extrairDraftsPendentes(m)
+                              limparDraftLinha(m.id)
+                              handleAtualizarMedicao(m.id, { ...pendentes, status: 'pago', pago_em: new Date().toISOString() })
+                            }}
                             style={{
                               border: 'none',
                               background: 'rgba(16, 185, 129, 0.15)',
@@ -944,7 +1083,11 @@ export function SuprimentoContratoTab({
                         {isPago && (
                           <button
                             type="button"
-                            onClick={() => handleAtualizarMedicao(m.id, { status: 'medido', pago_em: null })}
+                            onClick={() => {
+                              const pendentes = extrairDraftsPendentes(m)
+                              limparDraftLinha(m.id)
+                              handleAtualizarMedicao(m.id, { ...pendentes, status: 'medido', pago_em: null })
+                            }}
                             style={{
                               border: 'none',
                               background: 'transparent',
