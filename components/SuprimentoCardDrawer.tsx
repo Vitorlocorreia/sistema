@@ -37,6 +37,7 @@ import { DateInput } from '@/components/DateInput'
 import { C } from '@/lib/tokens'
 import { toast } from '@/components/Toast'
 import { DgennyCotacaoTab } from '@/components/DgennyCotacaoTab'
+import { isFornecedorBloqueado, getMotivoBloqueioFornecedor, alternarBloqueioFornecedor } from '@/lib/fornecedor-status'
 import { SuprimentoContratoTab } from '@/components/SuprimentoContratoTab'
 
 export interface ItemChecklist {
@@ -170,6 +171,9 @@ interface SuprimentoCardDrawerProps {
     cnpj?: string | null
     responsavel?: string | null
     endereco?: string | null
+    categoria?: string | null
+    bloqueado?: boolean | null
+    motivo_bloqueio?: string | null
   }>
   colaboradorAtivo: any
   contaVinculada?: any
@@ -898,6 +902,17 @@ export function SuprimentoCardDrawer({
   // 3.4 SALVAR FORNECEDOR
   async function handleSalvarFornecedor(fornNovo: string) {
     const limpo = fornNovo.trim()
+    if (limpo) {
+      const fMatch = fornecedores.find(
+        f =>
+          (f.nome_fantasia && f.nome_fantasia.toLowerCase() === limpo.toLowerCase()) ||
+          (f.razao_social && f.razao_social.toLowerCase() === limpo.toLowerCase())
+      )
+      if (fMatch && isFornecedorBloqueado(fMatch)) {
+        toast(`Fornecedor "${limpo}" está BLOQUEADO (${getMotivoBloqueioFornecedor(fMatch) || 'Restrição cadastral'}) e não pode ser vinculado!`, 'error')
+        return
+      }
+    }
     const antigo = item.fornecedor || 'A definir'
     if (limpo === antigo) {
       setEditandoFornecedor(false)
@@ -1025,6 +1040,18 @@ export function SuprimentoCardDrawer({
 
       // 8. Fornecedor
       const limpoFornecedor = formEdicao.fornecedor.trim() || null
+      if (limpoFornecedor) {
+        const fMatchEd = fornecedores.find(
+          f =>
+            (f.nome_fantasia && f.nome_fantasia.toLowerCase() === limpoFornecedor.toLowerCase()) ||
+            (f.razao_social && f.razao_social.toLowerCase() === limpoFornecedor.toLowerCase())
+        )
+        if (fMatchEd && isFornecedorBloqueado(fMatchEd)) {
+          toast(`Fornecedor "${limpoFornecedor}" está BLOQUEADO e não pode ser selecionado.`, 'error')
+          setSalvando(false)
+          return
+        }
+      }
       if (limpoFornecedor !== (item.fornecedor || null)) {
         mudancas.push(`Fornecedor: "${item.fornecedor || 'A definir'}" ➔ "${limpoFornecedor || 'A definir'}"`)
       }
@@ -2515,7 +2542,7 @@ export function SuprimentoCardDrawer({
                     style={{ width: '100%', background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 11.5, padding: '6px 8px', borderRadius: 4, outline: 'none' }}
                   />
                   <datalist id="fornecedores-drawer-list">
-                    {fornecedores.map(f => (
+                    {fornecedores.filter(f => !isFornecedorBloqueado(f)).map(f => (
                       <option key={f.id} value={f.nome_fantasia || f.razao_social} />
                     ))}
                   </datalist>
@@ -3400,6 +3427,36 @@ export function SuprimentoCardDrawer({
                   </div>
                 )}
               </div>
+
+              {/* Alerta de Fornecedor Bloqueado */}
+              {fornecedorCadastradoMatch && isFornecedorBloqueado(fornecedorCadastradoMatch) && (
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  borderRadius: 6,
+                  padding: '8px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  fontSize: 11,
+                  color: '#F87171'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <AlertTriangle size={15} color="#EF4444" />
+                    <div>
+                      <strong style={{ color: '#EF4444', display: 'block', textTransform: 'uppercase', fontSize: 10 }}>
+                        🚫 Atenção: Fornecedor Bloqueado no Sistema
+                      </strong>
+                      <span>
+                        {getMotivoBloqueioFornecedor(fornecedorCadastradoMatch)
+                          ? `Motivo: ${getMotivoBloqueioFornecedor(fornecedorCadastradoMatch)}`
+                          : 'Este fornecedor possui restrição ativa e não deve receber novas compras ou lançamentos.'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Alerta e Sincronização de Valor com Financeiro */}
               {contaVinculada && item.valor && Math.abs(contaVinculada.valor - item.valor) > 0.01 && (

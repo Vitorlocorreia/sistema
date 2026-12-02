@@ -235,6 +235,8 @@ export interface Fornecedor {
   conta: string | null
   pix: string | null
   categoria: string | null
+  bloqueado?: boolean | null
+  motivo_bloqueio?: string | null
   created_at: string
 }
 

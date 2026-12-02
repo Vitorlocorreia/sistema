@@ -8,12 +8,19 @@ import {
   Shield, Check, AlertTriangle, Paperclip, Eye, EyeOff, Key, Copy, UserPlus, ToggleLeft, ToggleRight,
   Edit3, Sliders, Camera, Trash2, FileSpreadsheet, Upload, Download, CheckCircle2,
   ChevronDown, ChevronUp, Ruler, BarChart3, Activity, MapPin, Receipt, ShieldCheck, User, Image as ImageIcon, Layers,
-  Briefcase, ArrowLeft, Phone, Mail, Landmark, Filter, RotateCcw
+  Briefcase, ArrowLeft, Phone, Mail, Landmark, Filter, RotateCcw, Ban, Unlock
 } from 'lucide-react'
 import { C } from '@/lib/tokens'
 import { PageTitle } from '@/components/PageTitle'
 import { supabase, fetchAllChunks } from '@/lib/supabase'
 import { toast } from '@/components/Toast'
+import {
+  isFornecedorBloqueado,
+  getMotivoBloqueioFornecedor,
+  getCategoriaLimpaFornecedor,
+  codificarCategoriaComBloqueio,
+  alternarBloqueioFornecedor
+} from '@/lib/fornecedor-status'
 import { DateInput } from '@/components/DateInput'
 import type { Empresa, Fornecedor, Conta, ContaComRelacoes, Obra, Colaborador, ConfigPermissao, CargoSistema, ItemNegociacao, ItemMedicao } from '@/lib/types'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
@@ -3207,7 +3214,12 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
   const [showForm, setShowForm]         = useState(false)
   const [editingFornecedor, setEditingFornecedor] = useState<Fornecedor | null>(null)
   const [search, setSearch]             = useState('')
-  const [filtroTipo, setFiltroTipo]     = useState<'todos' | 'PJ' | 'PF' | 'aberto' | 'vencidas'>('todos')
+  const [filtroTipo, setFiltroTipo]     = useState<'todos' | 'PJ' | 'PF' | 'aberto' | 'vencidas' | 'bloqueados'>('todos')
+  const [modalBloqueioForn, setModalBloqueioForn] = useState<{ fornecedor: Fornecedor | null; motivo: string; salvando: boolean }>({
+    fornecedor: null,
+    motivo: '',
+    salvando: false
+  })
   const [form, setForm] = useState({
     razao_social: '', nome_fantasia: '', cnpj: '', tipo: 'PJ' as 'PJ'|'PF',
     telefone: '', telefone_secundario: '', contato_secundario_nome: '', email: '', responsavel: '', pix: '', categoria: '', empresa_id: '',
@@ -3309,7 +3321,7 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
       email: f.email || '',
       responsavel: f.responsavel || '',
       pix: f.pix || '',
-      categoria: f.categoria || '',
+      categoria: getCategoriaLimpaFornecedor(f),
       empresa_id: f.empresa_id || '',
       endereco: f.endereco || '',
       banco: f.banco || '',
@@ -3353,7 +3365,13 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
       telefone: telFinal || null,
       email: form.email.trim().toLowerCase() || null,
       responsavel: form.responsavel.trim() || null,
-      categoria: form.categoria.trim() || null,
+      categoria: editingFornecedor
+        ? codificarCategoriaComBloqueio(
+            form.categoria.trim(),
+            isFornecedorBloqueado(editingFornecedor),
+            getMotivoBloqueioFornecedor(editingFornecedor)
+          )
+        : (form.categoria.trim() || null),
       banco: form.banco.trim() || null,
       agencia: form.agencia.trim() || null,
       conta: form.conta.trim() || null,
@@ -3398,6 +3416,33 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
     toast('Fornecedor removido com sucesso.', 'success')
   }
 
+  const handleConfirmarBloqueio = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const target = modalBloqueioForn.fornecedor
+    if (!target) return
+    setModalBloqueioForn(prev => ({ ...prev, salvando: true }))
+    const res = await alternarBloqueioFornecedor(target, true, modalBloqueioForn.motivo)
+    setModalBloqueioForn({ fornecedor: null, motivo: '', salvando: false })
+    if (!res.ok) {
+      toast('Erro ao bloquear fornecedor: ' + (res.error || ''), 'error')
+      return
+    }
+    await load(true)
+    toast(`Fornecedor "${target.razao_social || target.nome_fantasia}" bloqueado com sucesso!`, 'success')
+  }
+
+  const handleDesbloquearFornecedor = async (f: Fornecedor) => {
+    const nome = f.razao_social || f.nome_fantasia || 'Fornecedor'
+    if (!(await confirm('Desbloquear Fornecedor', `Deseja desbloquear o fornecedor "${nome}" e liberá-lo novamente para cotações e lançamentos?`, { confirmLabel: 'Sim, Desbloquear', confirmColor: '#10B981' }))) return
+    const res = await alternarBloqueioFornecedor(f, false)
+    if (!res.ok) {
+      toast('Erro ao desbloquear fornecedor: ' + (res.error || ''), 'error')
+      return
+    }
+    await load(true)
+    toast(`Fornecedor "${nome}" desbloqueado e liberado!`, 'success')
+  }
+
   const toggleSelecionarFornecedor = (id: string) => {
     setSelecionadosFornecedores(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
@@ -3432,7 +3477,9 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
         'Razão Social / Nome': f.razao_social || '',
         'Nome Fantasia': f.nome_fantasia || '',
         [docLabel]: f.cnpj || '',
-        'Categoria': f.categoria || '',
+        'Status Cadastro': isFornecedorBloqueado(f) ? 'BLOQUEADO' : 'Ativo',
+        'Motivo Bloqueio': getMotivoBloqueioFornecedor(f),
+        'Categoria': getCategoriaLimpaFornecedor(f),
         'Telefone': f.telefone || '',
         'E-mail': f.email || '',
         'Contato Responsável': f.responsavel || '',
@@ -3529,6 +3576,7 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
   const totalFornecedores = fornecedores.length
   const totalPJ = fornecedores.filter(f => f.tipo !== 'PF').length
   const totalPF = fornecedores.filter(f => f.tipo === 'PF').length
+  const totalBloqueados = useMemo(() => fornecedores.filter(f => isFornecedorBloqueado(f)).length, [fornecedores])
   const totalGeralEmAberto = useMemo(() => Object.values(contasResumoMap).reduce((acc, curr) => acc + curr.totalEmAberto, 0), [contasResumoMap])
   const totalGeralPago = useMemo(() => Object.values(contasResumoMap).reduce((acc, curr) => acc + curr.totalPago, 0), [contasResumoMap])
 
@@ -3546,6 +3594,7 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
       if (filtroTipo === 'PF' && f.tipo !== 'PF') return false
       if (filtroTipo === 'aberto' && resumo.totalEmAberto <= 0) return false
       if (filtroTipo === 'vencidas' && !resumo.temVencidas) return false
+      if (filtroTipo === 'bloqueados' && !isFornecedorBloqueado(f)) return false
 
       if (!search.trim()) return true
       const q = search.toLowerCase()
@@ -3898,6 +3947,19 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
             >
               Com Contas Vencidas
             </button>
+            <button
+              type="button"
+              onClick={() => setFiltroTipo('bloqueados')}
+              style={{
+                padding: '5px 12px', borderRadius: 20, fontSize: 10, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.border}`,
+                background: filtroTipo === 'bloqueados' ? 'rgba(239, 68, 68, 0.22)' : C.bgCard,
+                color: filtroTipo === 'bloqueados' ? '#EF4444' : C.inkSoft,
+                borderColor: filtroTipo === 'bloqueados' ? 'rgba(239, 68, 68, 0.5)' : C.border,
+                display: 'inline-flex', alignItems: 'center', gap: 4
+              }}
+            >
+              <Ban size={11} /> Bloqueados ({totalBloqueados})
+            </button>
           </div>
         </div>
 
@@ -3990,6 +4052,9 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
               const isPJ = f.tipo !== 'PF'
 
                 const isCardSelected = selecionadosFornecedores.includes(f.id)
+                const fornBloqueado = isFornecedorBloqueado(f)
+                const motivoBloq = getMotivoBloqueioFornecedor(f)
+                const catLimpa = getCategoriaLimpaFornecedor(f)
 
                 return (
                   <div
@@ -4000,10 +4065,11 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
                       }
                     }}
                     style={{
-                      background: isCardSelected ? 'rgba(16, 185, 129, 0.08)' : C.bgPanel,
+                      background: isCardSelected ? 'rgba(16, 185, 129, 0.08)' : fornBloqueado ? 'rgba(239, 68, 68, 0.04)' : C.bgPanel,
                       borderRadius: 8,
-                      border: `1px solid ${isCardSelected ? '#10B981' : C.border}`,
-                      borderLeft: `4px solid ${isCardSelected ? '#10B981' : temContasVencidas ? '#EF4444' : totalEmAberto > 0 ? C.amber : '#10B981'}`,
+                      border: `1px solid ${isCardSelected ? '#10B981' : fornBloqueado ? 'rgba(239, 68, 68, 0.4)' : C.border}`,
+                      borderLeft: `4px solid ${isCardSelected ? '#10B981' : fornBloqueado ? '#EF4444' : temContasVencidas ? '#EF4444' : totalEmAberto > 0 ? C.amber : '#10B981'}`,
+                      opacity: fornBloqueado ? 0.88 : 1,
                       boxShadow: isCardSelected ? '0 0 0 1px rgba(16, 185, 129, 0.3), 0 2px 8px rgba(0,0,0,0.1)' : '0 1px 3px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -4052,9 +4118,14 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
                             <span style={{ fontSize: 9, fontWeight: 900, padding: '2px 6px', borderRadius: 4, background: isPJ ? 'rgba(59, 130, 246, 0.12)' : 'rgba(245, 158, 11, 0.12)', color: isPJ ? '#60A5FA' : C.amber, border: `1px solid ${isPJ ? 'rgba(59, 130, 246, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`, textTransform: 'uppercase' }}>
                               {isPJ ? 'Pessoa Jurídica' : 'Pessoa Física'}
                             </span>
-                            {f.categoria && (
+                            {fornBloqueado && (
+                              <span style={{ fontSize: 9, fontWeight: 900, padding: '2px 6px', borderRadius: 4, background: 'rgba(239, 68, 68, 0.18)', color: '#EF4444', border: '1px solid rgba(239, 68, 68, 0.45)', display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}>
+                                <Ban size={10} /> Bloqueado
+                              </span>
+                            )}
+                            {catLimpa && (
                               <span style={{ fontSize: 9, fontWeight: 800, padding: '2px 6px', borderRadius: 4, background: C.bgCard, color: C.inkSoft, border: `1px solid ${C.border}` }}>
-                                {f.categoria}
+                                {catLimpa}
                               </span>
                             )}
                             {temContasVencidas && (
@@ -4081,6 +4152,34 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
                         </button>
                         {podeCriar && (
                           <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                if (fornBloqueado) {
+                                  handleDesbloquearFornecedor(f)
+                                } else {
+                                  setModalBloqueioForn({ fornecedor: f, motivo: '', salvando: false })
+                                }
+                              }}
+                              title={fornBloqueado ? 'Desbloquear Fornecedor' : 'Bloquear Fornecedor'}
+                              style={{
+                                cursor: 'pointer',
+                                color: fornBloqueado ? '#10B981' : '#EF4444',
+                                background: fornBloqueado ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                                border: `1px solid ${fornBloqueado ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.3)'}`,
+                                borderRadius: 5,
+                                padding: '3px 7px',
+                                fontSize: 9.5,
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4
+                              }}
+                            >
+                              {fornBloqueado ? <Unlock size={11} /> : <Ban size={11} />}
+                              <span>{fornBloqueado ? 'Desbloquear' : 'Bloquear'}</span>
+                            </button>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -4129,6 +4228,14 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
 
                   {/* Card Metadata Details */}
                   <div style={{ padding: '14px 18px', flex: 1, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11 }}>
+                    {fornBloqueado && (
+                      <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 6, padding: '7px 10px', color: '#F87171', fontSize: 10.5 }}>
+                        <strong style={{ display: 'block', textTransform: 'uppercase', fontSize: 9.5, color: '#EF4444' }}>
+                          🚫 Fornecedor Bloqueado p/ Novas Cotações e Lançamentos
+                        </strong>
+                        {motivoBloq && <span style={{ color: C.ink }}>Motivo: {motivoBloq}</span>}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: C.inkSoft }}>
                       <FileText size={12} color={C.amber} />
                       <span>{docLabel}: <strong style={{ color: C.ink }}>{f.cnpj || 'Não informado'}</strong></span>
@@ -4231,6 +4338,74 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
           </div>
         )}
       </div>
+
+      {/* ─── MODAL DE BLOQUEIO DE FORNECEDOR ─────────────────────────── */}
+      {modalBloqueioForn.fornecedor && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => !modalBloqueioForn.salvando && setModalBloqueioForn({ fornecedor: null, motivo: '', salvando: false })}
+        >
+          <div
+            style={{ background: C.bgPanel, border: '1px solid rgba(239, 68, 68, 0.45)', borderRadius: 8, padding: 22, maxWidth: 460, width: '100%', boxShadow: '0 20px 50px rgba(0,0,0,0.6)', display: 'flex', flexDirection: 'column', gap: 14 }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: `1px solid ${C.border}`, paddingBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Ban size={17} color="#EF4444" />
+                <h3 style={{ margin: 0, fontSize: 13.5, fontWeight: 900, color: '#EF4444', textTransform: 'uppercase' }}>
+                  Bloquear Fornecedor
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalBloqueioForn({ fornecedor: null, motivo: '', salvando: false })}
+                style={{ all: 'unset', cursor: 'pointer', color: C.inkSoft }}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmarBloqueio} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 12, color: C.ink, lineHeight: 1.45 }}>
+                Você está bloqueando <strong>{modalBloqueioForn.fornecedor.razao_social || modalBloqueioForn.fornecedor.nome_fantasia}</strong>.
+                <div style={{ fontSize: 11, color: C.inkSoft, marginTop: 4 }}>
+                  Fornecedores bloqueados ficam impedidos de receber novas cotações (inclusive na IA dgenny), novas solicitações em Suprimentos e novos lançamentos no Financeiro.
+                </div>
+              </div>
+
+              <div>
+                <label style={label}>Motivo do Bloqueio (Opcional)</label>
+                <input
+                  style={input}
+                  autoFocus
+                  placeholder="Ex: Atraso recorrente na entrega, pendência fiscal, qualidade..."
+                  value={modalBloqueioForn.motivo}
+                  onChange={e => setModalBloqueioForn(prev => ({ ...prev, motivo: e.target.value }))}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  style={btnGhost}
+                  onClick={() => setModalBloqueioForn({ fornecedor: null, motivo: '', salvando: false })}
+                  disabled={modalBloqueioForn.salvando}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={modalBloqueioForn.salvando}
+                  style={{ ...btn('#EF4444'), color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <Ban size={13} />
+                  {modalBloqueioForn.salvando ? 'Bloqueando...' : 'Confirmar Bloqueio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ─── MODAL DE EDIÇÃO DE FORNECEDOR ───────────────────────────── */}
       <AnimatePresence>
@@ -4509,6 +4684,13 @@ function ContasTab({ colaboradorAtivo, permissaoAtiva, colaboradores = [] }: Tab
     if (!targetEmpresaId || !form.descricao || !form.valor || !dataBase) {
       toast('Preencha todos os campos obrigatórios (*)', 'error')
       return
+    }
+    if (form.possui_fornecedor && form.fornecedor_id) {
+      const fornSel = fornecedores.find(f => f.id === form.fornecedor_id)
+      if (fornSel && isFornecedorBloqueado(fornSel)) {
+        toast(`O fornecedor "${fornSel.razao_social || fornSel.nome_fantasia}" está BLOQUEADO e não pode receber novos lançamentos.`, 'error')
+        return
+      }
     }
     setSaving(true)
 
@@ -4819,9 +5001,14 @@ function ContasTab({ colaboradorAtivo, permissaoAtiva, colaboradores = [] }: Tab
                     onChange={e => setForm(f => ({ ...f, fornecedor_id: e.target.value }))}
                   >
                     <option value="">Selecione o fornecedor / prestador</option>
-                    {fornecedores.map(f => (
-                      <option key={f.id} value={f.id}>{f.razao_social || f.nome_fantasia} {f.cnpj ? `(${f.cnpj})` : ''}</option>
-                    ))}
+                    {fornecedores.map(f => {
+                      const bloq = isFornecedorBloqueado(f)
+                      return (
+                        <option key={f.id} value={f.id} disabled={bloq}>
+                          {bloq ? '🚫 [BLOQUEADO] ' : ''}{f.razao_social || f.nome_fantasia} {f.cnpj ? `(${f.cnpj})` : ''}
+                        </option>
+                      )
+                    })}
                   </select>
                 )}
               </div>

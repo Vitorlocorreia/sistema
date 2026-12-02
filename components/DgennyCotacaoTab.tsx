@@ -33,6 +33,7 @@ import {
 } from 'lucide-react'
 import { C } from '@/lib/tokens'
 import { toast } from '@/components/Toast'
+import { isFornecedorBloqueado } from '@/lib/fornecedor-status'
 
 interface DgennyCotacaoTabProps {
   suprimento: any
@@ -45,6 +46,9 @@ interface DgennyCotacaoTabProps {
     cnpj?: string | null
     responsavel?: string | null
     endereco?: string | null
+    categoria?: string | null
+    bloqueado?: boolean | null
+    motivo_bloqueio?: string | null
   }>
   colaboradorAtivo?: { id?: string; nome?: string; email?: string; cargo?: string } | null
   onSuprimentoUpdated: (updatedItem: any) => void
@@ -251,9 +255,18 @@ export function DgennyCotacaoTab({
       }
     >()
 
-    // 1. Fornecedores do sistema (Supabase)
+    const telefonesBloqueados = new Set<string>()
+    const nomesBloqueados = new Set<string>()
+
+    // 1. Fornecedores do sistema (Supabase) — ignora bloqueados
     fornecedoresDisponiveis.forEach(f => {
       const phone = normalizePhone(f.telefone || '')
+      if (isFornecedorBloqueado(f)) {
+        if (phone) telefonesBloqueados.add(phone)
+        if (f.razao_social) nomesBloqueados.add(f.razao_social.trim().toLowerCase())
+        if (f.nome_fantasia) nomesBloqueados.add(f.nome_fantasia.trim().toLowerCase())
+        return
+      }
       if (phone.length >= 12) {
         map.set(phone, {
           phone,
@@ -265,9 +278,11 @@ export function DgennyCotacaoTab({
       }
     })
 
-    // 2. Fornecedores já salvos na conta dgenny da JWA (mescla e enriquece com os do sistema)
+    // 2. Fornecedores já salvos na conta dgenny da JWA (mescla e enriquece com os do sistema, ignorando bloqueados)
     ;(apiStatus.dgennySuppliers || []).forEach(ds => {
       const phone = normalizePhone(ds.phone || '')
+      const dsName = (ds.name || '').trim().toLowerCase()
+      if (telefonesBloqueados.has(phone) || (dsName && nomesBloqueados.has(dsName))) return
       if (phone.length >= 12) {
         const existing = map.get(phone)
         const displayName =

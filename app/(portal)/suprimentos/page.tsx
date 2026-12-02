@@ -56,6 +56,7 @@ import { useRealtimeSync } from '@/hooks/useRealtimeSync'
 import { useConfirm } from '@/hooks/useConfirm'
 import { NotificationCenter } from '@/components/NotificationCenter'
 import { SuprimentoCardDrawer, ColaboradorOption, isVictorAjame } from '@/components/SuprimentoCardDrawer'
+import { isFornecedorBloqueado, getMotivoBloqueioFornecedor } from '@/lib/fornecedor-status'
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 
@@ -279,6 +280,9 @@ export interface FornecedorItem {
   responsavel?: string | null
   endereco?: string | null
   prazo_pagamento?: string | null
+  categoria?: string | null
+  bloqueado?: boolean | null
+  motivo_bloqueio?: string | null
 }
 
 export interface ContaVinculada {
@@ -717,7 +721,7 @@ export default function SuprimentosPage() {
       ] = await Promise.all([
         supabase.from('suprimentos').select('*').order('created_at', { ascending: false }).limit(2000),
         supabase.from('obras').select('id, nome, cliente, endereco').order('nome'),
-        supabase.from('fornecedores').select('id, razao_social, nome_fantasia, cnpj, pix, banco, agencia, conta, telefone, responsavel, endereco, prazo_pagamento').order('razao_social').limit(1000),
+        supabase.from('fornecedores').select('*').order('razao_social').limit(1000),
         supabase.from('contas').select('id, status, valor, data_vencimento, pago_em, comprovante_url, observacoes, codigo_sequencial').ilike('observacoes', '%Suprimentos ID:%').limit(2000),
         supabase.from('colaboradores').select('id, nome, cargo, email').order('nome'),
         supabase.from('empresas').select('id, razao_social, nome_fantasia').order('razao_social')
@@ -996,6 +1000,10 @@ export default function SuprimentosPage() {
     setSalvandoNovo(true)
     try {
       const selectedForn = fornecedores.find(f => f.id === novoForm.fornecedor_id)
+      if (selectedForn && isFornecedorBloqueado(selectedForn)) {
+        setSalvandoNovo(false)
+        return toast(`Fornecedor "${selectedForn.nome_fantasia || selectedForn.razao_social}" está BLOQUEADO e não pode ser utilizado.`, 'error')
+      }
       const fornNome = selectedForn ? (selectedForn.nome_fantasia || selectedForn.razao_social) : ''
 
       if ((novoForm.status === 'Em Trânsito' || novoForm.status === 'Entregue') && !podeAprovarPedido) {
@@ -1478,6 +1486,11 @@ export default function SuprimentosPage() {
     const valorNum = aprovForm.valor_final
       ? parseMoedaBR(aprovForm.valor_final)
       : (itemSelecionado.valor || 0)
+
+    const fornAprovCheck = fornecedores.find(f => f.id === aprovForm.fornecedor_id)
+    if (fornAprovCheck && isFornecedorBloqueado(fornAprovCheck)) {
+      return toast(`O fornecedor "${fornAprovCheck.nome_fantasia || fornAprovCheck.razao_social}" está BLOQUEADO! Desbloqueie-o ou escolha outro fornecedor.`, 'error')
+    }
 
     if (aprovForm.lancar_financeiro) {
       if (!aprovForm.fornecedor_id) return toast('Selecione o fornecedor vencedor da cotação para lançar no Financeiro.', 'error')
@@ -4224,11 +4237,14 @@ export default function SuprimentosPage() {
                         onChange={e => setNovoForm({ ...novoForm, fornecedor_id: e.target.value })}
                       >
                         <option value="">Selecione o fornecedor/locadora...</option>
-                        {fornecedores.map(f => (
-                          <option key={f.id} value={f.id}>
-                            {f.nome_fantasia || f.razao_social}
-                          </option>
-                        ))}
+                        {fornecedores.map(f => {
+                          const bloq = isFornecedorBloqueado(f)
+                          return (
+                            <option key={f.id} value={f.id} disabled={bloq}>
+                              {bloq ? '🚫 [BLOQUEADO] ' : ''}{f.nome_fantasia || f.razao_social}
+                            </option>
+                          )
+                        })}
                       </select>
                     </div>
 
@@ -4504,11 +4520,14 @@ export default function SuprimentosPage() {
                     onChange={e => setNovoForm({ ...novoForm, fornecedor_id: e.target.value })}
                   >
                     <option value="">A definir na cotação</option>
-                    {fornecedores.map(f => (
-                      <option key={f.id} value={f.id}>
-                        {f.nome_fantasia || f.razao_social}
-                      </option>
-                    ))}
+                    {fornecedores.map(f => {
+                      const bloq = isFornecedorBloqueado(f)
+                      return (
+                        <option key={f.id} value={f.id} disabled={bloq}>
+                          {bloq ? '🚫 [BLOQUEADO] ' : ''}{f.nome_fantasia || f.razao_social}
+                        </option>
+                      )
+                    })}
                   </select>
                 </div>
 
@@ -4736,11 +4755,14 @@ export default function SuprimentosPage() {
                   required={aprovForm.lancar_financeiro}
                 >
                   <option value="">Selecione o Fornecedor...</option>
-                  {fornecedores.map(f => (
-                    <option key={f.id} value={f.id}>
-                      {f.nome_fantasia ? `${f.nome_fantasia} (${f.razao_social})` : f.razao_social} {f.cnpj ? `· CNPJ: ${f.cnpj}` : ''}
-                    </option>
-                  ))}
+                  {fornecedores.map(f => {
+                    const bloq = isFornecedorBloqueado(f)
+                    return (
+                      <option key={f.id} value={f.id} disabled={bloq}>
+                        {bloq ? '🚫 [BLOQUEADO] ' : ''}{f.nome_fantasia ? `${f.nome_fantasia} (${f.razao_social})` : f.razao_social} {f.cnpj ? `· CNPJ: ${f.cnpj}` : ''}
+                      </option>
+                    )
+                  })}
                 </select>
 
                 {(() => {
