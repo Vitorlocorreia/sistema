@@ -55,7 +55,7 @@ import { C } from '@/lib/tokens'
 import { useRealtimeSync } from '@/hooks/useRealtimeSync'
 import { useConfirm } from '@/hooks/useConfirm'
 import { NotificationCenter } from '@/components/NotificationCenter'
-import { SuprimentoCardDrawer, ColaboradorOption } from '@/components/SuprimentoCardDrawer'
+import { SuprimentoCardDrawer, ColaboradorOption, isVictorAjame } from '@/components/SuprimentoCardDrawer'
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 
@@ -368,6 +368,7 @@ export default function SuprimentosPage() {
   const [contasVinculadas, setContasVinculadas] = useState<Record<string, ContaVinculada>>({})
   const [loading, setLoading] = useState(true)
   const [colaboradorAtivo, setColaboradorAtivo] = useState<any>(null)
+  const podeAprovarPedido = useMemo(() => isVictorAjame(colaboradorAtivo), [colaboradorAtivo])
 
   // Drawer 360 do Card
   const [drawerItem, setDrawerItem] = useState<SuprimentoItem | null>(null)
@@ -877,6 +878,7 @@ export default function SuprimentosPage() {
       if (filtroStatusFinanceiro !== 'todos') {
         const conta = contasVinculadas[item.id]
         if (filtroStatusFinanceiro === 'lancado' && conta?.status !== 'Lançado') return false
+        if (filtroStatusFinanceiro === 'bloqueado' && conta?.status !== 'Bloqueado') return false
         if (filtroStatusFinanceiro === 'pago' && conta?.status !== 'Pago') return false
         if (filtroStatusFinanceiro === 'pendente_financeiro' && (conta || (item.status !== 'Em Trânsito' && item.status !== 'Entregue'))) return false
         if (filtroStatusFinanceiro === 'sem_conta' && conta) return false
@@ -996,6 +998,10 @@ export default function SuprimentosPage() {
       const selectedForn = fornecedores.find(f => f.id === novoForm.fornecedor_id)
       const fornNome = selectedForn ? (selectedForn.nome_fantasia || selectedForn.razao_social) : ''
 
+      if ((novoForm.status === 'Em Trânsito' || novoForm.status === 'Entregue') && !podeAprovarPedido) {
+        setSalvandoNovo(false)
+        return toast('Acesso restrito: Somente o login de Victor Ajame pode criar pedidos já aprovados (Coluna 4/5).', 'error')
+      }
       const cleanValor = novoForm.valor ? (parseMoedaBR(novoForm.valor) || null) : null
 
       const responsavelEscolhido = colaboradores.find(c => c.id === novoForm.responsavel_id)
@@ -1245,6 +1251,13 @@ export default function SuprimentosPage() {
     const statusAntigo = item.status
     if (statusAntigo === novoStatus) return
 
+    const saindoDePreAprovacao =
+      statusAntigo === 'Solicitado' || statusAntigo === 'Em Cotação' || statusAntigo === 'Aprovação'
+    if (saindoDePreAprovacao && (novoStatus === 'Em Trânsito' || novoStatus === 'Entregue') && !podeAprovarPedido) {
+      toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos da Coluna 3 para a Coluna 4.', 'error')
+      return
+    }
+
     // Atualização otimista imediata na UI
     setSuprimentos(prev => prev.map(s => s.id === item.id ? { ...s, status: novoStatus } : s))
 
@@ -1287,6 +1300,10 @@ export default function SuprimentosPage() {
 
   // 2.1 Liberação da Compra pela Diretoria (Coluna 3 -> Coluna 4 direto, sem exigir lançamento financeiro)
   async function handleAprovarCompraDiretoria(item: SuprimentoItem) {
+    if (!podeAprovarPedido) {
+      toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
+      return
+    }
     const ok = await confirm(
       'Aprovação de Compra (Diretoria)',
       `Deseja aprovar e liberar o pedido "${item.titulo}"? Ele será movido para a Coluna 4 (Em Trânsito) para programação financeira e entrega pelo time de Suprimentos / Obra.`,
@@ -1359,6 +1376,8 @@ export default function SuprimentosPage() {
         )
     const fornNome = selectedForn?.nome_fantasia || selectedForn?.razao_social || item.fornecedor || 'Fornecedor'
     const cnpjForn = selectedForn?.cnpj ? ` (CNPJ: ${selectedForn.cnpj})` : ''
+    const vendNome = item.dados_contrato?.vendedor_nome || selectedForn?.responsavel || ''
+    const vendTel = item.dados_contrato?.vendedor_telefone || selectedForn?.telefone || ''
 
     const checklist = Array.isArray(item.itens_checklist) ? item.itens_checklist : []
     const listaMateriais = checklist.length > 0
@@ -1383,6 +1402,7 @@ export default function SuprimentosPage() {
       `✅ *ORDEM DE COMPRA OFICIAL — ${ocCodigo}*`,
       `━━━━━━━━━━━━━━━━━━━━━━`,
       `🏢 *Fornecedor:* ${fornNome}${cnpjForn}`,
+      ...(vendNome || vendTel ? [`👤 *Vendedor (Tratativa):* ${vendNome || 'Não informado'}${vendTel ? ` · Tel: ${vendTel}` : ''}`] : []),
       `🏗️ *Obra / Destino:* ${nomeObra}${enderecoObra}`,
       ``,
       `📦 *Itens Aprovados:*`,
@@ -1409,6 +1429,10 @@ export default function SuprimentosPage() {
 
   // 3. Abrir Modal de Aprovação
   function abrirModalAprovacao(item: SuprimentoItem, forcarLancamentoFinanceiro = true) {
+    if (item.status !== 'Em Trânsito' && item.status !== 'Entregue' && !podeAprovarPedido) {
+      toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
+      return
+    }
     setItemSelecionado(item)
     // Tenta casar fornecedor existente
     const matchForn = fornecedores.find(f =>
@@ -1446,6 +1470,10 @@ export default function SuprimentosPage() {
   async function handleAprovarEEnviarFinanceiro(e: React.FormEvent) {
     e.preventDefault()
     if (!itemSelecionado) return
+    if (itemSelecionado.status !== 'Em Trânsito' && itemSelecionado.status !== 'Entregue' && !podeAprovarPedido) {
+      toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
+      return
+    }
 
     const valorNum = aprovForm.valor_final
       ? parseMoedaBR(aprovForm.valor_final)
@@ -1528,12 +1556,18 @@ export default function SuprimentosPage() {
         const observacaoTexto = `Suprimentos ID: ${itemSelecionado.id} | Solicitante: ${itemSelecionado.solicitante || 'Canteiro'} | Prioridade: ${itemSelecionado.prioridade.toUpperCase()} | Condição: ${aprovForm.condicao_pagamento}${aprovForm.forma_pagamento ? ' | Forma: ' + aprovForm.forma_pagamento : ''}${aprovForm.tipo_frete ? ' | Frete: ' + aprovForm.tipo_frete : ''}${aprovForm.observacoes_oc ? ' | Obs OC: ' + aprovForm.observacoes_oc : ''}`
         const descricaoTexto = `[OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}] ${itemSelecionado.titulo} (${itemSelecionado.quantidade || ''} ${itemSelecionado.unidade || ''}) - Obra: ${nomeObra}`
 
+        const limiteAprovacaoFinanceiro = 30000
+        const statusInicialConta: 'Lançado' | 'Bloqueado' =
+          valorNum > limiteAprovacaoFinanceiro ? 'Bloqueado' : 'Lançado'
+
         const historicoInicial = [{
           id: String(Date.now()),
           data: new Date().toISOString(),
           tipo: 'aprovacao_suprimentos',
           autor: colaboradorAtivo?.nome || 'Suprimentos',
-          descricao: `Compra aprovada na esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}). Lançamento gerado automaticamente para conferência e liquidação.`
+          descricao: statusInicialConta === 'Bloqueado'
+            ? `Compra enviada pela esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}) com valor superior a R$ 30.000,00. Registrada com status Bloqueado para liberação da Diretoria.`
+            : `Compra aprovada na esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}). Lançamento gerado automaticamente para conferência e liquidação.`
         }]
 
         const empresaIdFinal = aprovForm.empresa_id || colaboradorAtivo?.empresa_id || 'eaeedfef-3488-4d74-938f-11a21a5e570a'
@@ -1542,7 +1576,7 @@ export default function SuprimentosPage() {
           obra_id: itemSelecionado.obra_id || null,
           fornecedor_id: selectedForn?.id || null,
           tipo: 'pagar',
-          status: 'Lançado',
+          status: statusInicialConta,
           descricao: descricaoTexto,
           valor: valorNum,
           data_vencimento: aprovForm.data_vencimento,
@@ -1562,7 +1596,7 @@ export default function SuprimentosPage() {
       // 3. Atualizar item em 'suprimentos' para 'Em Trânsito' com log de auditoria
       const autorAtualAprov = colaboradorAtivo?.nome || 'Usuário do Sistema'
       const detalheAprov = aprovForm.lancar_financeiro && novaConta
-        ? `${jaEstavaAprovado ? 'Lançou no Financeiro a compra' : 'Aprovou a compra'} com "${fornNome}", valor R$ ${valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, vencimento: ${aprovForm.data_vencimento}. Lançamento financeiro gerado (#${novaConta.codigo_sequencial || novaConta.id.slice(0, 6)}).`
+        ? `${jaEstavaAprovado ? 'Lançou no Financeiro a compra' : 'Aprovou a compra'} com "${fornNome}", valor R$ ${valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, vencimento: ${aprovForm.data_vencimento}. Lançamento financeiro gerado (#${novaConta.codigo_sequencial || novaConta.id.slice(0, 6)} · Status: ${novaConta.status}).`
         : `Aprovou a compra (${fornNome})${valorNum > 0 ? `, valor R$ ${valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''} SEM lançamento automático no Financeiro (pendente lançamento manual pelo engenheiro/responsável).`
 
       const novaAtividadeAprov = {
@@ -2194,6 +2228,7 @@ export default function SuprimentosPage() {
             >
               <option value="todos">Todos</option>
               <option value="lancado">Lançado (Pendente)</option>
+              <option value="bloqueado">🔒 Bloqueado (&gt; R$ 30k)</option>
               <option value="pago">Pago</option>
               <option value="pendente_financeiro">⚠️ Aprovado s/ Financeiro (Manual)</option>
               <option value="sem_conta">Ainda não Aprovado</option>
@@ -3479,9 +3514,9 @@ export default function SuprimentosPage() {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
-                                background: contaVinculada.status === 'Pago' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                                color: contaVinculada.status === 'Pago' ? '#10B981' : C.amber,
-                                border: `1px solid ${contaVinculada.status === 'Pago' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`,
+                                background: contaVinculada.status === 'Pago' ? 'rgba(16, 185, 129, 0.12)' : contaVinculada.status === 'Bloqueado' ? 'rgba(249, 115, 22, 0.15)' : 'rgba(245, 158, 11, 0.12)',
+                                color: contaVinculada.status === 'Pago' ? '#10B981' : contaVinculada.status === 'Bloqueado' ? '#FB923C' : C.amber,
+                                border: `1px solid ${contaVinculada.status === 'Pago' ? 'rgba(16, 185, 129, 0.3)' : contaVinculada.status === 'Bloqueado' ? 'rgba(249, 115, 22, 0.45)' : 'rgba(245, 158, 11, 0.3)'}`,
                                 padding: '3px 7px',
                                 borderRadius: 4
                               }}>
@@ -3697,17 +3732,36 @@ export default function SuprimentosPage() {
                             )}
 
                             {item.status === 'Aprovação' && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleAprovarCompraDiretoria(item)
-                                }}
-                                style={{ ...btnBase, width: '100%', padding: '6px 9px', fontSize: 10.5, background: C.amber, color: '#0A0A0A', fontWeight: 900 }}
-                                title="Aprovar e liberar pedido para Em Trânsito (programação financeira por Suprimentos / Obra)"
-                              >
-                                <ShieldCheck size={12} /> Aprovar Compra
-                              </button>
+                              podeAprovarPedido ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleAprovarCompraDiretoria(item)
+                                  }}
+                                  style={{ ...btnBase, width: '100%', padding: '6px 9px', fontSize: 10.5, background: C.amber, color: '#0A0A0A', fontWeight: 900 }}
+                                  title="Aprovar e liberar pedido para Em Trânsito (exclusivo Victor Ajame)"
+                                >
+                                  <ShieldCheck size={12} /> Aprovar Compra
+                                </button>
+                              ) : (
+                                <div
+                                  style={{
+                                    width: '100%',
+                                    padding: '5px 8px',
+                                    fontSize: 9.5,
+                                    fontWeight: 800,
+                                    textAlign: 'center',
+                                    borderRadius: 5,
+                                    background: 'rgba(139, 92, 246, 0.1)',
+                                    border: '1px dashed rgba(139, 92, 246, 0.35)',
+                                    color: '#A78BFA'
+                                  }}
+                                  title="Somente o login de Victor Ajame pode aprovar e mover pedidos da Coluna 3 para a Coluna 4"
+                                >
+                                  🔒 Aprovação exclusiva: Victor Ajame
+                                </div>
+                              )
                             )}
 
                             {item.status === 'Em Trânsito' && (
@@ -3939,12 +3993,13 @@ export default function SuprimentosPage() {
                           <span style={{
                             fontSize: 10,
                             fontWeight: 800,
-                            color: conta.status === 'Pago' ? '#10B981' : C.amber,
-                            background: conta.status === 'Pago' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                            color: conta.status === 'Pago' ? '#10B981' : conta.status === 'Bloqueado' ? '#FB923C' : C.amber,
+                            background: conta.status === 'Pago' ? 'rgba(16, 185, 129, 0.12)' : conta.status === 'Bloqueado' ? 'rgba(249, 115, 22, 0.15)' : 'rgba(245, 158, 11, 0.12)',
                             padding: '2px 6px',
-                            borderRadius: 3
+                            borderRadius: 3,
+                            border: conta.status === 'Bloqueado' ? '1px solid rgba(249, 115, 22, 0.45)' : 'none'
                           }}>
-                            {conta.status === 'Pago' ? 'Pago' : `Lançado (#${conta.codigo_sequencial || conta.id.slice(0, 5)})`}
+                            {conta.status === 'Pago' ? 'Pago' : conta.status === 'Bloqueado' ? `🔒 Bloqueado (#${conta.codigo_sequencial || conta.id.slice(0, 5)})` : `Lançado (#${conta.codigo_sequencial || conta.id.slice(0, 5)})`}
                           </span>
                         ) : (item.status === 'Em Trânsito' || item.status === 'Entregue') ? (
                           <button
@@ -3973,16 +4028,22 @@ export default function SuprimentosPage() {
                       <td style={{ padding: '10px 12px', textAlign: 'right' }} onClick={e => e.stopPropagation()}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           {item.status === 'Aprovação' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                handleAprovarCompraDiretoria(item)
-                              }}
-                              style={{ ...btnBase, padding: '4px 8px', fontSize: 10, background: C.amber, color: '#0A0A0A', fontWeight: 800 }}
-                            >
-                              <ShieldCheck size={11} /> Aprovar Compra
-                            </button>
+                            podeAprovarPedido ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleAprovarCompraDiretoria(item)
+                                }}
+                                style={{ ...btnBase, padding: '4px 8px', fontSize: 10, background: C.amber, color: '#0A0A0A', fontWeight: 800 }}
+                              >
+                                <ShieldCheck size={11} /> Aprovar Compra
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: 9.5, fontWeight: 800, color: '#A78BFA', background: 'rgba(139, 92, 246, 0.1)', border: '1px dashed rgba(139, 92, 246, 0.35)', padding: '3px 7px', borderRadius: 4 }}>
+                                🔒 Victor Ajame
+                              </span>
+                            )
                           )}
                           {item.status === 'Em Trânsito' && (
                             <div style={{ display: 'inline-flex', gap: 6 }}>
@@ -4318,11 +4379,14 @@ export default function SuprimentosPage() {
                     value={novoForm.status}
                     onChange={e => setNovoForm({ ...novoForm, status: e.target.value as any })}
                   >
-                    {COLUNAS_ESTEIRA.filter(c => c.id !== 'Arquivado').map(col => (
-                      <option key={col.id} value={col.id}>
-                        {col.nome}
-                      </option>
-                    ))}
+                    {COLUNAS_ESTEIRA.filter(c => c.id !== 'Arquivado').map(col => {
+                      const bloq = (col.id === 'Em Trânsito' || col.id === 'Entregue') && !podeAprovarPedido
+                      return (
+                        <option key={col.id} value={col.id} disabled={bloq}>
+                          {col.nome}{bloq ? ' 🔒 (Victor Ajame)' : ''}
+                        </option>
+                      )
+                    })}
                   </select>
                 </div>
               </div>
@@ -4692,6 +4756,13 @@ export default function SuprimentosPage() {
                   )
                 })()}
               </div>
+
+              {aprovForm.lancar_financeiro && parseMoedaBR(aprovForm.valor_final) > 30000 && (
+                <div style={{ background: 'rgba(249, 115, 22, 0.12)', border: '1px solid rgba(249, 115, 22, 0.4)', borderRadius: 6, padding: '8px 12px', fontSize: 11, color: '#FB923C', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <ShieldCheck size={15} />
+                  <span>Valor acima de R$ 30.000,00: o lançamento cairá automaticamente como <strong>Bloqueado</strong> no Financeiro para liberação da Diretoria.</span>
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>

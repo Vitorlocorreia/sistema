@@ -9,7 +9,7 @@ export async function POST(
   try {
     const { id } = await context.params
     const body = await req.json()
-    const { suprimentoId, winnerSupplierId, winnerSupplierName, finalPrice, paymentMethod, freight, deliveryTerm, itensChecklist } = body
+    const { suprimentoId, winnerSupplierId, winnerSupplierName, winnerContactName, winnerPhone, finalPrice, paymentMethod, freight, deliveryTerm, itensChecklist } = body
 
     if (!id || !winnerSupplierId) {
       return NextResponse.json(
@@ -25,7 +25,7 @@ export async function POST(
     if (suprimentoId) {
       const { data: currentSup } = await supabase
         .from('suprimentos')
-        .select('historico_atividades')
+        .select('historico_atividades, dados_contrato')
         .eq('id', suprimentoId)
         .single()
 
@@ -60,6 +60,14 @@ export async function POST(
       }
       if (Array.isArray(itensChecklist) && itensChecklist.length > 0) {
         updateData.itens_checklist = itensChecklist
+      }
+      if (winnerContactName || winnerPhone) {
+        const prevDados = currentSup?.dados_contrato || {}
+        updateData.dados_contrato = {
+          ...prevDados,
+          vendedor_nome: prevDados.vendedor_nome || winnerContactName || null,
+          vendedor_telefone: prevDados.vendedor_telefone || winnerPhone || null
+        }
       }
 
       await supabase

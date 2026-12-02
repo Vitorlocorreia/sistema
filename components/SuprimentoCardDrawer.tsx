@@ -71,6 +71,31 @@ function extrairPrecoDeDescricao(desc: string | null | undefined): number | null
   return val > 0 ? val : null
 }
 
+export function isVictorAjame(colab: any): boolean {
+  if (!colab) return false
+  const id = String(colab.id || '').trim()
+  const email = String(colab.email || '').trim().toLowerCase()
+  const nome = String(colab.nome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+  if (id === '980dd3b9-eaad-43c9-9b01-01aa23fb000c') return true
+  if (email === 'ajamenet@gmail.com' || email === 'victor@jwasa.com.br') return true
+  if (nome === 'victor ajame' || nome === 'victor wiziack ajame') return true
+  return false
+}
+
+function formatarTelefoneBR(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const d = String(raw).replace(/\D/g, '')
+  if (!d) return String(raw).trim()
+  const local = d.startsWith('55') && d.length >= 12 ? d.slice(2) : d
+  if (local.length === 11) return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`
+  if (local.length === 10) return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`
+  return String(raw).trim()
+}
+
 function formatBRL(val: number): string {
   return `R$ ${val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
@@ -209,7 +234,9 @@ export function SuprimentoCardDrawer({
     condicao_pagamento: '',
     forma_pagamento: '',
     tipo_frete: '',
-    observacoes_oc: ''
+    observacoes_oc: '',
+    vendedor_nome: '',
+    vendedor_telefone: ''
   })
 
   // Estados de edição inline
@@ -234,6 +261,9 @@ export function SuprimentoCardDrawer({
   const [novaObsOC, setNovaObsOC] = useState('')
   const [editandoInstrucoesOC, setEditandoInstrucoesOC] = useState(false)
   const [novaInstrucoesOC, setNovaInstrucoesOC] = useState('')
+  const [editandoVendedorOC, setEditandoVendedorOC] = useState(false)
+  const [novoVendedorNome, setNovoVendedorNome] = useState('')
+  const [novoVendedorTelefone, setNovoVendedorTelefone] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   // Chat
@@ -301,6 +331,9 @@ export function SuprimentoCardDrawer({
         setEditandoObsOC(false)
         setNovaInstrucoesOC(item.dados_contrato?.instrucoes_entrega || '')
         setEditandoInstrucoesOC(false)
+        setNovoVendedorNome(item.dados_contrato?.vendedor_nome || '')
+        setNovoVendedorTelefone(item.dados_contrato?.vendedor_telefone || '')
+        setEditandoVendedorOC(false)
         setEditandoChecklistId(null)
         setModoEdicaoCompleta(false)
 
@@ -327,7 +360,9 @@ export function SuprimentoCardDrawer({
           condicao_pagamento: item.condicao_pagamento || '',
           forma_pagamento: item.forma_pagamento || '',
           tipo_frete: item.tipo_frete || '',
-          observacoes_oc: item.observacoes_oc || ''
+          observacoes_oc: item.observacoes_oc || '',
+          vendedor_nome: item.dados_contrato?.vendedor_nome || '',
+          vendedor_telefone: item.dados_contrato?.vendedor_telefone || ''
         })
       } else {
         // Mesmo card sendo atualizado em segundo plano (background sync / salvamento)
@@ -345,6 +380,10 @@ export function SuprimentoCardDrawer({
         if (!editandoCondicao) setNovaCondicao(item.condicao_pagamento || '')
         if (!editandoObsOC) setNovaObsOC(item.observacoes_oc || '')
         if (!editandoInstrucoesOC) setNovaInstrucoesOC(item.dados_contrato?.instrucoes_entrega || '')
+        if (!editandoVendedorOC) {
+          setNovoVendedorNome(item.dados_contrato?.vendedor_nome || '')
+          setNovoVendedorTelefone(item.dados_contrato?.vendedor_telefone || '')
+        }
         if (!modoEdicaoCompleta) {
           setFormEdicao({
             codigo: item.codigo || '',
@@ -369,7 +408,9 @@ export function SuprimentoCardDrawer({
             condicao_pagamento: item.condicao_pagamento || '',
             forma_pagamento: item.forma_pagamento || '',
             tipo_frete: item.tipo_frete || '',
-            observacoes_oc: item.observacoes_oc || ''
+            observacoes_oc: item.observacoes_oc || '',
+            vendedor_nome: item.dados_contrato?.vendedor_nome || '',
+            vendedor_telefone: item.dados_contrato?.vendedor_telefone || ''
           })
         }
       }
@@ -401,7 +442,8 @@ export function SuprimentoCardDrawer({
     const listaAtual: ItemChecklist[] = Array.isArray(item.itens_checklist) ? item.itens_checklist : []
     const precisaPrecosItens = listaAtual.some(c => !(c.valor_unitario && Number(c.valor_unitario) > 0))
     const precisaValorTotal = !(parseNumeroBR(item.valor) > 0)
-    if (!precisaPrecosItens && !precisaValorTotal) return
+    const precisaVendedor = !(item.dados_contrato?.vendedor_telefone || item.dados_contrato?.vendedor_nome)
+    if (!precisaPrecosItens && !precisaValorTotal && !precisaVendedor) return
 
     const hist = Array.isArray(item.historico_atividades) ? item.historico_atividades : []
     const actDgenny = hist.find((a: any) => a.dgenny_quotation_id)
@@ -479,11 +521,25 @@ export function SuprimentoCardDrawer({
         const somaItens = novaLista.reduce((acc, c) => acc + (Number(c.valor_unitario || 0) * Number(c.qtd_pedida || 0)), 0)
         const novoValorTotal = precisaValorTotal ? (totalDgenny > 0 ? totalDgenny : somaItens > 0 ? Number(somaItens.toFixed(2)) : null) : null
 
-        if (!mudouLista && !novoValorTotal) return
+        const negsList: any[] = Array.isArray(data.negotiations) ? data.negotiations : []
+        const winnerNeg = negsList.find((ng: any) => ng.supplierId === winnerId)
+        const winnerQSup = qSuppliers.find((qs: any) => qs.supplierId === winnerId)
+        const vendNomeDgenny = winnerQSup?.contactName || winnerNeg?.contactName || null
+        const vendTelDgenny = formatarTelefoneBR(winnerNeg?.phone || winnerQSup?.phone || '') || null
+        const achouVendedor = precisaVendedor && Boolean(vendNomeDgenny || vendTelDgenny)
+
+        if (!mudouLista && !novoValorTotal && !achouVendedor) return
 
         const updates: Record<string, any> = {}
         if (mudouLista) updates.itens_checklist = novaLista
         if (novoValorTotal && novoValorTotal > 0) updates.valor = novoValorTotal
+        if (achouVendedor) {
+          updates.dados_contrato = {
+            ...(item.dados_contrato || {}),
+            vendedor_nome: item.dados_contrato?.vendedor_nome || vendNomeDgenny,
+            vendedor_telefone: item.dados_contrato?.vendedor_telefone || vendTelDgenny
+          }
+        }
 
         const { data: updatedRow, error } = await supabase
           .from('suprimentos')
@@ -512,6 +568,8 @@ export function SuprimentoCardDrawer({
   if (!isOpen || !item) return null
 
   const autorAtual = colaboradorAtivo?.nome || 'Usuário do Sistema'
+  const podeAprovarPedido = isVictorAjame(colaboradorAtivo)
+  const estaEmEtapaPreAprovacao = item.status === 'Solicitado' || item.status === 'Em Cotação' || item.status === 'Aprovação'
 
   // Helper para registrar atividades no histórico
   async function registrarMexida(acao: string, detalhe: string, de?: string, para?: string, updatePayload: any = {}) {
@@ -723,6 +781,16 @@ export function SuprimentoCardDrawer({
 
   // 3. ATUALIZAR PROPRIEDADES RÁPIDAS (Obra, Prioridade, Previsão, Status)
   async function handleAtualizarPropriedade(campo: string, valor: any, rotulo: string) {
+    if (item[campo] === valor) return
+    if (
+      campo === 'status' &&
+      estaEmEtapaPreAprovacao &&
+      (valor === 'Em Trânsito' || valor === 'Entregue') &&
+      !podeAprovarPedido
+    ) {
+      toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
+      return
+    }
     setSalvando(true)
     try {
       const antigo = item[campo] || 'Vazio'
@@ -899,7 +967,16 @@ export function SuprimentoCardDrawer({
         mudancas.push(`Código: "${item.codigo || 'Sem código'}" ➔ "${limpoCodigo || 'Sem código'}"`)
       }
 
-      // 3. Status
+      // 3. Status (Trava de alçada: somente Victor Ajame pode aprovar para Coluna 4 / 5)
+      if (
+        estaEmEtapaPreAprovacao &&
+        (formEdicao.status === 'Em Trânsito' || formEdicao.status === 'Entregue') &&
+        !podeAprovarPedido
+      ) {
+        toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
+        setSalvando(false)
+        return
+      }
       if (formEdicao.status !== item.status) {
         mudancas.push(`Etapa da Esteira: "${item.status}" ➔ "${formEdicao.status}"`)
       }
@@ -1008,6 +1085,16 @@ export function SuprimentoCardDrawer({
         mudancas.push(`Observações da OC: "${item.observacoes_oc || 'Vazio'}" ➔ "${limpaObsOC || 'Vazio'}"`)
       }
 
+      // 18. Vendedor e Telefone da Tratativa
+      const limpoVendNome = (formEdicao.vendedor_nome || '').trim() || null
+      const limpoVendTel = (formEdicao.vendedor_telefone || '').trim() || null
+      if (limpoVendNome !== (item.dados_contrato?.vendedor_nome || null)) {
+        mudancas.push(`Vendedor (Tratativa): "${item.dados_contrato?.vendedor_nome || 'Vazio'}" ➔ "${limpoVendNome || 'Vazio'}"`)
+      }
+      if (limpoVendTel !== (item.dados_contrato?.vendedor_telefone || null)) {
+        mudancas.push(`Telefone do Vendedor: "${item.dados_contrato?.vendedor_telefone || 'Vazio'}" ➔ "${limpoVendTel || 'Vazio'}"`)
+      }
+
       if (mudancas.length === 0) {
         setModoEdicaoCompleta(false)
         toast('Nenhuma alteração detectada.', 'info')
@@ -1037,7 +1124,13 @@ export function SuprimentoCardDrawer({
         condicao_pagamento: limpaCondicao,
         forma_pagamento: limpaForma,
         tipo_frete: limpoFrete,
-        observacoes_oc: limpaObsOC
+        observacoes_oc: limpaObsOC,
+        dados_contrato: {
+          ...(item.dados_contrato || {}),
+          tipo_demanda: novoTipoDemanda,
+          vendedor_nome: limpoVendNome,
+          vendedor_telefone: limpoVendTel
+        }
       }
 
       const ok = await registrarMexida('edicao_geral_ficha', detalheAuditoria, undefined, undefined, updatePayload)
@@ -1270,6 +1363,37 @@ export function SuprimentoCardDrawer({
   const instrucoesEntregaSalva = (item.dados_contrato?.instrucoes_entrega || '').trim()
   const instrucoesEntregaEfetiva = instrucoesEntregaSalva || instrucoesEntregaPadrao
 
+  const fornecedorCadastradoMatch = fornecedores.find(
+    f =>
+      (f.nome_fantasia && item.fornecedor && f.nome_fantasia.toLowerCase() === item.fornecedor.toLowerCase()) ||
+      (f.razao_social && item.fornecedor && f.razao_social.toLowerCase() === item.fornecedor.toLowerCase())
+  )
+  const vendedorNomeSalvo = (item.dados_contrato?.vendedor_nome || '').trim()
+  const vendedorTelefoneSalvo = (item.dados_contrato?.vendedor_telefone || '').trim()
+  const vendedorNomeEfetivo = vendedorNomeSalvo || (fornecedorCadastradoMatch?.responsavel || '').trim()
+  const vendedorTelefoneEfetivo = vendedorTelefoneSalvo || formatarTelefoneBR(fornecedorCadastradoMatch?.telefone || '')
+
+  async function handleSalvarVendedorOC(nome: string, telefone: string) {
+    const limpoNome = (nome || '').trim() || null
+    const limpoTel = (telefone || '').trim() || null
+    const novosDadosContrato = {
+      ...(item.dados_contrato || {}),
+      vendedor_nome: limpoNome,
+      vendedor_telefone: limpoTel
+    }
+    const ok = await registrarMexida(
+      'edicao_vendedor_oc',
+      `Atualizou dados do vendedor da tratativa na OC: Nome: "${limpoNome || 'Não informado'}" · Tel: "${limpoTel || 'Não informado'}"`,
+      `${vendedorNomeSalvo || '—'} / ${vendedorTelefoneSalvo || '—'}`,
+      `${limpoNome || '—'} / ${limpoTel || '—'}`,
+      { dados_contrato: novosDadosContrato }
+    )
+    if (ok) {
+      setEditandoVendedorOC(false)
+      toast('Dados do vendedor salvos na Ordem de Compra!', 'success')
+    }
+  }
+
   async function handleSalvarInstrucoesOC(textoNovo: string | null) {
     const limpo = (textoNovo || '').trim()
     const novosDadosContrato = {
@@ -1398,6 +1522,9 @@ export function SuprimentoCardDrawer({
     texto += `Data de Emissao: ${new Date().toLocaleDateString('pt-BR')}\n`
     texto += `Obra / Destino: ${obraNomeFinal}\n`
     if (item.fornecedor) texto += `Fornecedor: ${item.fornecedor}\n`
+    if (vendedorNomeEfetivo || vendedorTelefoneEfetivo) {
+      texto += `Vendedor / Tratativa: ${vendedorNomeEfetivo || 'Não informado'}${vendedorTelefoneEfetivo ? ` (Tel/WhatsApp: ${vendedorTelefoneEfetivo})` : ''}\n`
+    }
     texto += `Previsao de Entrega: ${previsao}\n`
     texto += `Condicao de Pagamento: ${condicaoCompraEfetiva || 'Conforme negociado'}\n`
     if (item.forma_pagamento) texto += `Forma de Pagamento: ${item.forma_pagamento}\n`
@@ -1722,8 +1849,12 @@ export function SuprimentoCardDrawer({
                 <option value="Solicitado">1. Solicitado</option>
                 <option value="Em Cotação">2. Em Cotação</option>
                 <option value="Aprovação">3. Aguardando Aprovação</option>
-                <option value="Em Trânsito">4. Em Trânsito</option>
-                <option value="Entregue">5. Entregue no Canteiro</option>
+                <option value="Em Trânsito" disabled={estaEmEtapaPreAprovacao && !podeAprovarPedido}>
+                  4. Em Trânsito {estaEmEtapaPreAprovacao && !podeAprovarPedido ? '🔒 (Victor Ajame)' : ''}
+                </option>
+                <option value="Entregue" disabled={estaEmEtapaPreAprovacao && !podeAprovarPedido}>
+                  5. Entregue no Canteiro {estaEmEtapaPreAprovacao && !podeAprovarPedido ? '🔒 (Victor Ajame)' : ''}
+                </option>
                 <option value="Arquivado">6. Arquivado (Finalizado)</option>
               </select>
             </div>
@@ -2244,8 +2375,12 @@ export function SuprimentoCardDrawer({
                     <option value="Solicitado">1. Solicitado</option>
                     <option value="Em Cotação">2. Em Cotação</option>
                     <option value="Aprovação">3. Aguardando Aprovação</option>
-                    <option value="Em Trânsito">4. Em Trânsito</option>
-                    <option value="Entregue">5. Entregue no Canteiro</option>
+                    <option value="Em Trânsito" disabled={estaEmEtapaPreAprovacao && !podeAprovarPedido}>
+                      4. Em Trânsito {estaEmEtapaPreAprovacao && !podeAprovarPedido ? '🔒 (Victor Ajame)' : ''}
+                    </option>
+                    <option value="Entregue" disabled={estaEmEtapaPreAprovacao && !podeAprovarPedido}>
+                      5. Entregue no Canteiro {estaEmEtapaPreAprovacao && !podeAprovarPedido ? '🔒 (Victor Ajame)' : ''}
+                    </option>
                   <option value="Arquivado">6. Arquivado (Finalizado)</option>
                   </select>
                 </div>
@@ -2384,6 +2519,28 @@ export function SuprimentoCardDrawer({
                       <option key={f.id} value={f.nome_fantasia || f.razao_social} />
                     ))}
                   </datalist>
+                </div>
+
+                {/* Vendedor da Tratativa */}
+                <div>
+                  <label style={{ fontSize: 9.5, fontWeight: 700, color: C.inkSoft, textTransform: 'uppercase', display: 'block', marginBottom: 2 }}>Vendedor (Tratativa)</label>
+                  <input
+                    value={formEdicao.vendedor_nome}
+                    onChange={e => setFormEdicao(prev => ({ ...prev, vendedor_nome: e.target.value }))}
+                    placeholder="Nome do vendedor"
+                    style={{ width: '100%', background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 11.5, padding: '6px 8px', borderRadius: 4, outline: 'none' }}
+                  />
+                </div>
+
+                {/* Telefone do Vendedor */}
+                <div>
+                  <label style={{ fontSize: 9.5, fontWeight: 700, color: C.inkSoft, textTransform: 'uppercase', display: 'block', marginBottom: 2 }}>Tel / WhatsApp Vendedor</label>
+                  <input
+                    value={formEdicao.vendedor_telefone}
+                    onChange={e => setFormEdicao(prev => ({ ...prev, vendedor_telefone: e.target.value }))}
+                    placeholder="(81) 99999-9999"
+                    style={{ width: '100%', background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 11.5, padding: '6px 8px', borderRadius: 4, outline: 'none' }}
+                  />
                 </div>
 
                 {/* Valor Total */}
@@ -3106,6 +3263,73 @@ export function SuprimentoCardDrawer({
                       : condicaoCompraEfetiva
                         ? `Condição: ${condicaoCompraEfetiva}${item.forma_pagamento ? ' · Forma: ' + item.forma_pagamento : ''}${item.tipo_frete ? ' · Frete: ' + item.tipo_frete : ''} (Clique para detalhar observações da OC)`
                         : 'Clique para adicionar condições comerciais, parcelamento, dados de faturamento ou instruções para a Ordem de Compra...'}
+                  </div>
+                )}
+              </div>
+
+              {/* Barra Rápida de Vendedor & Telefone da Tratativa (Sai na OC) */}
+              <div style={{
+                background: C.bgPanel,
+                border: `1px solid ${(vendedorNomeEfetivo || vendedorTelefoneEfetivo) ? 'rgba(59, 130, 246, 0.35)' : C.border}`,
+                borderRadius: 5,
+                padding: '6px 10px',
+                fontSize: 11
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 9.5, fontWeight: 800, color: '#60A5FA', textTransform: 'uppercase' }}>
+                    👤 Vendedor / Contato da Tratativa (Sai na OC):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNovoVendedorNome(vendedorNomeEfetivo)
+                      setNovoVendedorTelefone(vendedorTelefoneEfetivo)
+                      setEditandoVendedorOC(!editandoVendedorOC)
+                    }}
+                    style={{ border: 'none', background: 'transparent', color: '#60A5FA', fontSize: 10, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                  >
+                    <Edit2 size={10} /> {editandoVendedorOC ? 'Fechar' : 'Informar / Editar Vendedor'}
+                  </button>
+                </div>
+                {editandoVendedorOC ? (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    <input
+                      value={novoVendedorNome}
+                      onChange={e => setNovoVendedorNome(e.target.value)}
+                      placeholder="Nome do vendedor (ex: Carlos Silva)"
+                      autoFocus
+                      style={{ flex: 1, minWidth: 160, background: C.bgWhite, border: '1px solid #60A5FA', color: C.ink, fontSize: 11, padding: '4px 8px', borderRadius: 4, outline: 'none' }}
+                    />
+                    <input
+                      value={novoVendedorTelefone}
+                      onChange={e => setNovoVendedorTelefone(e.target.value)}
+                      placeholder="Telefone / WhatsApp (ex: (81) 99999-9999)"
+                      style={{ flex: 1, minWidth: 160, background: C.bgWhite, border: '1px solid #60A5FA', color: C.ink, fontSize: 11, padding: '4px 8px', borderRadius: 4, outline: 'none' }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') handleSalvarVendedorOC(novoVendedorNome, novoVendedorTelefone)
+                        if (e.key === 'Escape') setEditandoVendedorOC(false)
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSalvarVendedorOC(novoVendedorNome, novoVendedorTelefone)}
+                      style={{ background: '#3B82F6', color: '#FFFFFF', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 10.5, fontWeight: 900, cursor: 'pointer' }}
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    onClick={() => {
+                      setNovoVendedorNome(vendedorNomeEfetivo)
+                      setNovoVendedorTelefone(vendedorTelefoneEfetivo)
+                      setEditandoVendedorOC(true)
+                    }}
+                    style={{ marginTop: 2, color: (vendedorNomeEfetivo || vendedorTelefoneEfetivo) ? C.ink : C.inkSoft, fontSize: 11, cursor: 'pointer' }}
+                  >
+                    {vendedorNomeEfetivo || vendedorTelefoneEfetivo
+                      ? `Vendedor: ${vendedorNomeEfetivo || 'Não informado'} · Tel/WhatsApp: ${vendedorTelefoneEfetivo || 'Não informado'}`
+                      : 'Clique para informar o nome e o telefone/WhatsApp do vendedor com quem está sendo feita a tratativa...'}
                   </div>
                 )}
               </div>
@@ -4296,24 +4520,77 @@ export function SuprimentoCardDrawer({
                 )}
               </div>
               <div>
-                <div style={{ color: '#4B5563', fontSize: 10, textTransform: 'uppercase', fontWeight: 800 }}>Fornecedor:</div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <div style={{ color: '#4B5563', fontSize: 10, textTransform: 'uppercase', fontWeight: 800 }}>Fornecedor:</div>
+                  <button
+                    type="button"
+                    className="no-print"
+                    onClick={() => {
+                      setNovoVendedorNome(vendedorNomeEfetivo)
+                      setNovoVendedorTelefone(vendedorTelefoneEfetivo)
+                      setEditandoVendedorOC(prev => !prev)
+                    }}
+                    style={{
+                      background: '#EFF6FF',
+                      border: '1px solid #BFDBFE',
+                      color: '#1D4ED8',
+                      borderRadius: 4,
+                      padding: '1px 7px',
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                    title="Informar ou editar nome e telefone do vendedor na OC"
+                  >
+                    ✏️ {editandoVendedorOC ? 'Fechar' : 'Editar Vendedor'}
+                  </button>
+                </div>
                 <strong style={{ color: '#111827', fontSize: 12, display: 'block' }}>
                   {item.fornecedor || 'A definir'}
                 </strong>
-                {(() => {
-                  const fornMatch = fornecedores.find(
-                    f =>
-                      (f.nome_fantasia && f.nome_fantasia.toLowerCase() === item.fornecedor?.toLowerCase()) ||
-                      (f.razao_social && f.razao_social.toLowerCase() === item.fornecedor?.toLowerCase())
-                  )
-                  if (!fornMatch) return null
-                  return (
-                    <div style={{ color: '#374151', fontSize: 10.5, marginTop: 2 }}>
-                      {fornMatch.cnpj ? `CNPJ: ${fornMatch.cnpj}` : ''}
-                      {fornMatch.telefone ? ` · Tel: ${fornMatch.telefone}` : ''}
+                {fornecedorCadastradoMatch?.cnpj && (
+                  <div style={{ color: '#374151', fontSize: 10.5, marginTop: 2 }}>
+                    CNPJ: {fornecedorCadastradoMatch.cnpj}
+                  </div>
+                )}
+                <div style={{ color: '#111827', fontSize: 10.5, marginTop: 4, paddingTop: 4, borderTop: '1px dashed #D1D5DB' }}>
+                  <div>
+                    <strong style={{ color: '#4B5563', textTransform: 'uppercase', fontSize: 9.5 }}>Vendedor (Tratativa): </strong>
+                    <span style={{ fontWeight: 800 }}>{vendedorNomeEfetivo || 'Não informado'}</span>
+                  </div>
+                  <div style={{ marginTop: 1 }}>
+                    <strong style={{ color: '#4B5563', textTransform: 'uppercase', fontSize: 9.5 }}>Tel / WhatsApp Vendedor: </strong>
+                    <span style={{ fontWeight: 800 }}>{vendedorTelefoneEfetivo || 'Não informado'}</span>
+                  </div>
+                </div>
+                {editandoVendedorOC && (
+                  <div className="no-print" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid #BFDBFE', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <input
+                      value={novoVendedorNome}
+                      onChange={e => setNovoVendedorNome(e.target.value)}
+                      placeholder="Nome do vendedor..."
+                      style={{ width: '100%', background: '#FFF', border: '1px solid #2563EB', color: '#111827', fontSize: 11, padding: '4px 7px', borderRadius: 4, outline: 'none' }}
+                    />
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <input
+                        value={novoVendedorTelefone}
+                        onChange={e => setNovoVendedorTelefone(e.target.value)}
+                        placeholder="Telefone / WhatsApp..."
+                        style={{ flex: 1, background: '#FFF', border: '1px solid #2563EB', color: '#111827', fontSize: 11, padding: '4px 7px', borderRadius: 4, outline: 'none' }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') handleSalvarVendedorOC(novoVendedorNome, novoVendedorTelefone)
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSalvarVendedorOC(novoVendedorNome, novoVendedorTelefone)}
+                        style={{ background: '#2563EB', color: '#FFF', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        Salvar
+                      </button>
                     </div>
-                  )
-                })()}
+                  </div>
+                )}
               </div>
               <div>
                 <div style={{ color: '#4B5563', fontSize: 10, textTransform: 'uppercase', fontWeight: 800 }}>Solicitante / Origem:</div>

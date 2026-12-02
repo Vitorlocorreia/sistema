@@ -1096,6 +1096,21 @@ export function DgennyCotacaoTab({
         return precoFinal > 0 ? { ...chk, valor_unitario: Number(precoFinal.toFixed(2)) } : chk
       })
 
+      const negWinner = (quotationData?.negotiations || []).find((n: any) => n.supplierId === supplierId)
+      const phoneDigits = String(negWinner?.phone || '').replace(/\D/g, '')
+      const matchedConsolidado = phoneDigits
+        ? listaFornecedoresConsolidada.find(f => f.phone === phoneDigits)
+        : listaFornecedoresConsolidada.find(f => f.name?.toLowerCase() === supplierName?.toLowerCase())
+      const fmtPhoneBR = (raw: string) => {
+        const d = (raw || '').replace(/\D/g, '')
+        const local = d.startsWith('55') && d.length >= 12 ? d.slice(2) : d
+        if (local.length === 11) return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`
+        if (local.length === 10) return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`
+        return raw || ''
+      }
+      const winnerContactName = matchedConsolidado?.contactName || negWinner?.contactName || undefined
+      const winnerPhone = phoneDigits ? fmtPhoneBR(phoneDigits) : (matchedConsolidado?.phone ? fmtPhoneBR(matchedConsolidado.phone) : undefined)
+
       const res = await fetch(`/api/dgenny/quotations/${quotationId}/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1103,6 +1118,8 @@ export function DgennyCotacaoTab({
           suprimentoId: suprimento.id,
           winnerSupplierId: supplierId,
           winnerSupplierName: supplierName,
+          winnerContactName,
+          winnerPhone,
           finalPrice: parseFloat(total),
           paymentMethod,
           freight,
@@ -1120,7 +1137,12 @@ export function DgennyCotacaoTab({
           valor: parseFloat(total),
           condicao_pagamento: paymentMethod || suprimento.condicao_pagamento,
           tipo_frete: freight && parseFloat(freight) > 0 ? `Frete R$ ${freight}` : (suprimento.tipo_frete || 'CIF (Incluso)'),
-          itens_checklist: checklistComPrecos
+          itens_checklist: checklistComPrecos,
+          dados_contrato: {
+            ...(suprimento.dados_contrato || {}),
+            vendedor_nome: suprimento.dados_contrato?.vendedor_nome || winnerContactName || null,
+            vendedor_telefone: suprimento.dados_contrato?.vendedor_telefone || winnerPhone || null
+          }
         })
         carregarDadosCotacao(quotationId)
       } else {
