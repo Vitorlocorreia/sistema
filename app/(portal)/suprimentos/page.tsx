@@ -1039,7 +1039,7 @@ export default function SuprimentosPage() {
       const checklistInicial = itensValidos.map((it, idx) => ({
         id: `chk-${Date.now()}-${idx}`,
         descricao: it.descricao.trim(),
-        qtd_pedida: parseFloat((it.quantidade || '1').replace(',', '.')) || 1,
+        qtd_pedida: parseMoedaBR(it.quantidade) || 1,
         qtd_entregue: 0,
         unidade: it.unidade || 'un',
         status: 'pendente'

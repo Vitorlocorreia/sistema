@@ -48,6 +48,7 @@ export interface ItemChecklist {
   unidade: string
   status: 'pendente' | 'comprado' | 'parcial' | 'entregue'
   valor_unitario?: number | null
+  valor_total?: number | null
 }
 
 function parseNumeroBR(val: string | number | null | undefined): number {
@@ -106,16 +107,28 @@ function resolverPrecoItemOC(
   totalItens: number,
   valorTotalCard?: number | null
 ): { unitario: number | null; subtotal: number | null } {
-  const qtd = Number(chk.qtd_pedida) || 0
+  const qtd = parseNumeroBR(chk.qtd_pedida)
+  if (chk.valor_total && chk.valor_total > 0) {
+    const subExato = Math.round(Number(chk.valor_total) * 100) / 100
+    const unitExato =
+      chk.valor_unitario && chk.valor_unitario > 0
+        ? Number(chk.valor_unitario)
+        : qtd > 0
+        ? Math.round((subExato / qtd) * 100) / 100
+        : subExato
+    return { unitario: unitExato, subtotal: subExato }
+  }
   if (chk.valor_unitario && chk.valor_unitario > 0) {
-    return { unitario: chk.valor_unitario, subtotal: chk.valor_unitario * qtd }
+    const subCalc = Math.round(Number(chk.valor_unitario) * qtd * 100) / 100
+    return { unitario: Number(chk.valor_unitario), subtotal: subCalc }
   }
   const precoNaDesc = extrairPrecoDeDescricao(chk.descricao)
   if (precoNaDesc && precoNaDesc > 0) {
-    return { unitario: precoNaDesc, subtotal: precoNaDesc * (qtd || 1) }
+    const subDesc = Math.round(precoNaDesc * (qtd || 1) * 100) / 100
+    return { unitario: precoNaDesc, subtotal: subDesc }
   }
   if (totalItens === 1 && valorTotalCard && valorTotalCard > 0 && qtd > 0) {
-    return { unitario: valorTotalCard / qtd, subtotal: valorTotalCard }
+    return { unitario: valorTotalCard / qtd, subtotal: Math.round(valorTotalCard * 100) / 100 }
   }
   return { unitario: null, subtotal: null }
 }
@@ -283,8 +296,11 @@ export function SuprimentoCardDrawer({
   const [editChecklistDesc, setEditChecklistDesc] = useState('')
   const [editChecklistQtd, setEditChecklistQtd] = useState('')
   const [novoItemValorUnit, setNovoItemValorUnit] = useState('')
+  const [novoItemValorTotal, setNovoItemValorTotal] = useState('')
   const [editChecklistUnidade, setEditChecklistUnidade] = useState('un')
   const [editChecklistValorUnit, setEditChecklistValorUnit] = useState('')
+  const [editChecklistValorTotal, setEditChecklistValorTotal] = useState('')
+  const [editSubtotalManual, setEditSubtotalManual] = useState(false)
 
   // Nota de Auditoria / Parecer de Segurança
   const [novaNotaAuditoria, setNovaNotaAuditoria] = useState('')
@@ -1174,11 +1190,20 @@ export function SuprimentoCardDrawer({
   function iniciarEdicaoChecklist(chk: ItemChecklist) {
     setEditandoChecklistId(chk.id)
     setEditChecklistDesc(chk.descricao)
-    setEditChecklistQtd(String(chk.qtd_pedida))
+    setEditChecklistQtd(String(chk.qtd_pedida).replace('.', ','))
     setEditChecklistUnidade(chk.unidade || 'un')
     setEditChecklistValorUnit(
       chk.valor_unitario && chk.valor_unitario > 0
         ? String(chk.valor_unitario).replace('.', ',')
+        : ''
+    )
+    const tinhaSubExato = Boolean(chk.valor_total && chk.valor_total > 0)
+    setEditSubtotalManual(tinhaSubExato)
+    setEditChecklistValorTotal(
+      tinhaSubExato
+        ? Number(chk.valor_total).toFixed(2).replace('.', ',')
+        : chk.valor_unitario && chk.valor_unitario > 0
+        ? (Math.round(Number(chk.valor_unitario) * parseNumeroBR(chk.qtd_pedida) * 100) / 100).toFixed(2).replace('.', ',')
         : ''
     )
   }
@@ -1188,11 +1213,22 @@ export function SuprimentoCardDrawer({
     const itemTarget = listaAtual.find(i => i.id === chkId)
     if (!itemTarget) return
 
-    const qtdNum = parseNumeroBR(editChecklistQtd) || itemTarget.qtd_pedida
+    const qtdNum = parseNumeroBR(editChecklistQtd) || parseNumeroBR(itemTarget.qtd_pedida) || 1
     const novaDesc = editChecklistDesc.trim() || itemTarget.descricao
     const novaUn = editChecklistUnidade.trim() || itemTarget.unidade
     const valorUnitNum = parseNumeroBR(editChecklistValorUnit)
-    const novoValorUnit = valorUnitNum > 0 ? valorUnitNum : null
+    const valorTotalNum = parseNumeroBR(editChecklistValorTotal)
+    const subCalculadoPadrao = valorUnitNum > 0 ? Math.round(valorUnitNum * qtdNum * 100) / 100 : 0
+    const novoValorTotal =
+      editSubtotalManual && valorTotalNum > 0 && Math.abs(valorTotalNum - subCalculadoPadrao) >= 0.01
+        ? Math.round(valorTotalNum * 100) / 100
+        : (valorUnitNum <= 0 && valorTotalNum > 0 ? Math.round(valorTotalNum * 100) / 100 : null)
+    const novoValorUnit =
+      valorUnitNum > 0
+        ? valorUnitNum
+        : novoValorTotal && qtdNum > 0
+        ? Math.round((novoValorTotal / qtdNum) * 100) / 100
+        : null
 
     const novaLista = listaAtual.map(i => {
       if (i.id === chkId) {
@@ -1204,13 +1240,14 @@ export function SuprimentoCardDrawer({
           qtd_pedida: qtdNum,
           unidade: novaUn,
           valor_unitario: novoValorUnit,
+          valor_total: novoValorTotal,
           status: novoStatus
         }
       }
       return i
     })
 
-    const somaItens = novaLista.reduce((acc, c) => acc + (Number(c.valor_unitario || 0) * Number(c.qtd_pedida || 0)), 0)
+    const somaItens = novaLista.reduce((acc, c) => acc + (resolverPrecoItemOC(c, novaLista.length, null).subtotal || 0), 0)
     const extraUpdates: Record<string, any> = { itens_checklist: novaLista }
     if ((!item.valor || Number(item.valor) <= 0) && somaItens > 0) {
       extraUpdates.valor = Number(somaItens.toFixed(2))
@@ -1261,20 +1298,34 @@ export function SuprimentoCardDrawer({
 
     const qtdNum = parseNumeroBR(novoItemQtd) || 1
     const valorUnitNum = parseNumeroBR(novoItemValorUnit)
+    const valorTotalNum = parseNumeroBR(novoItemValorTotal)
+    const subCalcPadrao = valorUnitNum > 0 ? Math.round(valorUnitNum * qtdNum * 100) / 100 : 0
+    const valorTotalFinal =
+      valorTotalNum > 0 && (valorUnitNum <= 0 || Math.abs(valorTotalNum - subCalcPadrao) >= 0.01)
+        ? Math.round(valorTotalNum * 100) / 100
+        : null
+    const valorUnitFinal =
+      valorUnitNum > 0
+        ? valorUnitNum
+        : valorTotalFinal && qtdNum > 0
+        ? Math.round((valorTotalFinal / qtdNum) * 100) / 100
+        : null
+
     const novoCheck: ItemChecklist = {
       id: 'chk-' + Date.now(),
       descricao: novoItemDesc.trim(),
       qtd_pedida: qtdNum,
       qtd_entregue: 0,
       unidade: novoItemUnidade.trim() || 'un',
-      valor_unitario: valorUnitNum > 0 ? valorUnitNum : null,
+      valor_unitario: valorUnitFinal,
+      valor_total: valorTotalFinal,
       status: 'pendente'
     }
 
     const listaAtual: ItemChecklist[] = Array.isArray(item.itens_checklist) ? item.itens_checklist : []
     const novaLista = [...listaAtual, novoCheck]
 
-    const somaItens = novaLista.reduce((acc, c) => acc + (Number(c.valor_unitario || 0) * Number(c.qtd_pedida || 0)), 0)
+    const somaItens = novaLista.reduce((acc, c) => acc + (resolverPrecoItemOC(c, novaLista.length, null).subtotal || 0), 0)
     const extraUpdates: Record<string, any> = { itens_checklist: novaLista }
     if ((!item.valor || Number(item.valor) <= 0) && somaItens > 0) {
       extraUpdates.valor = Number(somaItens.toFixed(2))
@@ -1292,6 +1343,7 @@ export function SuprimentoCardDrawer({
       setNovoItemDesc('')
       setNovoItemQtd('')
       setNovoItemValorUnit('')
+      setNovoItemValorTotal('')
       toast('Item adicionado ao pedido.', 'success')
     }
   }
@@ -1572,7 +1624,7 @@ export function SuprimentoCardDrawer({
         const precoTxt = unitario !== null && subtotal !== null
           ? ` | Unit: ${formatBRL(unitario)} | Subtotal: ${formatBRL(subtotal)}`
           : ''
-        texto += `${idx + 1}. ${chk.descricao} - ${chk.qtd_pedida} ${chk.unidade}${precoTxt}\n`
+        texto += `${idx + 1}. ${chk.descricao} - ${Number(parseNumeroBR(chk.qtd_pedida)).toLocaleString('pt-BR', { maximumFractionDigits: 4 })} ${chk.unidade}${precoTxt}\n`
       })
     } else {
       const qtdFallback = parseNumeroBR(item.quantidade) || 1
@@ -3717,11 +3769,21 @@ export function SuprimentoCardDrawer({
                             style={{ flex: 1, minWidth: 140, background: C.bgPanel, border: `1px solid ${C.amber}`, color: C.ink, fontSize: 12, padding: '4px 8px', borderRadius: 4, outline: 'none' }}
                           />
                           <input
-                            type="number"
+                            type="text"
+                            inputMode="decimal"
                             value={editChecklistQtd}
-                            onChange={e => setEditChecklistQtd(e.target.value)}
-                            placeholder="Qtd"
-                            style={{ width: 60, background: C.bgPanel, border: `1px solid ${C.amber}`, color: C.ink, fontSize: 12, padding: '4px 6px', borderRadius: 4, textAlign: 'center', outline: 'none' }}
+                            onChange={e => {
+                              const novaQ = e.target.value
+                              setEditChecklistQtd(novaQ)
+                              if (!editSubtotalManual) {
+                                const qN = parseNumeroBR(novaQ)
+                                const uN = parseNumeroBR(editChecklistValorUnit)
+                                setEditChecklistValorTotal(qN > 0 && uN > 0 ? (Math.round(qN * uN * 100) / 100).toFixed(2).replace('.', ',') : '')
+                              }
+                            }}
+                            placeholder="Qtd (ex: 17,76)"
+                            title="Quantidade (aceita casas decimais com vírgula ou ponto)"
+                            style={{ width: 74, background: C.bgPanel, border: `1px solid ${C.amber}`, color: C.ink, fontSize: 12, padding: '4px 6px', borderRadius: 4, textAlign: 'center', outline: 'none' }}
                           />
                           <select
                             value={editChecklistUnidade}
@@ -3744,10 +3806,30 @@ export function SuprimentoCardDrawer({
                             type="text"
                             inputMode="decimal"
                             value={editChecklistValorUnit}
-                            onChange={e => setEditChecklistValorUnit(e.target.value)}
+                            onChange={e => {
+                              const novoU = e.target.value
+                              setEditChecklistValorUnit(novoU)
+                              if (!editSubtotalManual) {
+                                const qN = parseNumeroBR(editChecklistQtd)
+                                const uN = parseNumeroBR(novoU)
+                                setEditChecklistValorTotal(qN > 0 && uN > 0 ? (Math.round(qN * uN * 100) / 100).toFixed(2).replace('.', ',') : '')
+                              }
+                            }}
                             placeholder="R$ Unit."
-                            title="Preço unitário do item (ex: 45,50)"
-                            style={{ width: 82, background: C.bgPanel, border: `1px solid ${C.amber}`, color: C.ink, fontSize: 12, padding: '4px 6px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
+                            title="Preço unitário do item (ex: 5,60)"
+                            style={{ width: 80, background: C.bgPanel, border: `1px solid ${C.amber}`, color: C.ink, fontSize: 12, padding: '4px 6px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
+                          />
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={editChecklistValorTotal}
+                            onChange={e => {
+                              setEditSubtotalManual(Boolean(e.target.value.trim()))
+                              setEditChecklistValorTotal(e.target.value)
+                            }}
+                            placeholder="R$ Subtotal"
+                            title="Subtotal exato do item na cotação/NF (ajuste se houver arredondamento de casas decimais do fornecedor)"
+                            style={{ width: 92, background: C.bgPanel, border: '1px solid rgba(16, 185, 129, 0.55)', color: '#10B981', fontSize: 12, fontWeight: 700, padding: '4px 6px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
                           />
                           <button
                             type="button"
@@ -3796,12 +3878,16 @@ export function SuprimentoCardDrawer({
                               {chk.descricao}
                             </div>
                             <div style={{ fontSize: 11, color: C.inkSoft, marginTop: 2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <span>Pedido: <strong style={{ color: C.ink }}>{chk.qtd_pedida} {chk.unidade}</strong></span>
-                              {chk.valor_unitario && chk.valor_unitario > 0 ? (
-                                <span style={{ color: '#10B981', fontWeight: 700, fontFamily: 'monospace', fontSize: 10.5 }}>
-                                  · Unit: {formatBRL(chk.valor_unitario)} · Sub: {formatBRL(chk.valor_unitario * chk.qtd_pedida)}
-                                </span>
-                              ) : null}
+                              <span>Pedido: <strong style={{ color: C.ink }}>{Number(parseNumeroBR(chk.qtd_pedida)).toLocaleString('pt-BR', { maximumFractionDigits: 4 })} {chk.unidade}</strong></span>
+                              {(() => {
+                                const { unitario, subtotal } = resolverPrecoItemOC(chk, itensChecklist.length, null)
+                                if (unitario === null || subtotal === null) return null
+                                return (
+                                  <span style={{ color: '#10B981', fontWeight: 700, fontFamily: 'monospace', fontSize: 10.5 }}>
+                                    · Unit: {formatBRL(unitario)} · Sub: {formatBRL(subtotal)}
+                                  </span>
+                                )
+                              })()}
                             </div>
                           </div>
 
@@ -3810,6 +3896,7 @@ export function SuprimentoCardDrawer({
                             <span style={{ fontSize: 10.5, color: C.inkSoft }}>Entregue:</span>
                             <input
                               type="number"
+                              step="any"
                               value={chk.qtd_entregue}
                               onChange={e => handleAtualizarQtdItem(chk.id, parseFloat(e.target.value) || 0)}
                               style={{
@@ -3901,7 +3988,7 @@ export function SuprimentoCardDrawer({
 
               {/* Resumo de Preços dos Itens & Sincronização com Total */}
               {(() => {
-                const somaItens = itensChecklist.reduce((acc, c) => acc + (Number(c.valor_unitario || 0) * Number(c.qtd_pedida || 0)), 0)
+                const somaItens = itensChecklist.reduce((acc, c) => acc + (resolverPrecoItemOC(c, itensChecklist.length, null).subtotal || 0), 0)
                 if (somaItens <= 0) return null
                 const diverge = Math.abs((Number(item.valor) || 0) - somaItens) > 0.01
                 return (
@@ -3932,10 +4019,12 @@ export function SuprimentoCardDrawer({
                 />
                 <input
                   placeholder="Qtd"
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   value={novoItemQtd}
                   onChange={e => setNovoItemQtd(e.target.value)}
-                  style={{ width: 58, background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 12, padding: '6px 8px', borderRadius: 4, textAlign: 'center', outline: 'none' }}
+                  title="Quantidade (ex: 10 ou 17,76)"
+                  style={{ width: 70, background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 12, padding: '6px 8px', borderRadius: 4, textAlign: 'center', outline: 'none' }}
                 />
                 <input
                   placeholder="Un"
@@ -3949,8 +4038,21 @@ export function SuprimentoCardDrawer({
                   inputMode="decimal"
                   value={novoItemValorUnit}
                   onChange={e => setNovoItemValorUnit(e.target.value)}
-                  title="Preço unitário opcional (ex: 45,50)"
-                  style={{ width: 82, background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 12, padding: '6px 8px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
+                  title="Preço unitário opcional (ex: 5,60)"
+                  style={{ width: 78, background: C.bgPanel, border: `1px solid ${C.border}`, color: C.ink, fontSize: 12, padding: '6px 8px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
+                />
+                <input
+                  placeholder={
+                    parseNumeroBR(novoItemQtd) > 0 && parseNumeroBR(novoItemValorUnit) > 0
+                      ? `Sub: ${(Math.round(parseNumeroBR(novoItemQtd) * parseNumeroBR(novoItemValorUnit) * 100) / 100).toFixed(2).replace('.', ',')}`
+                      : 'R$ Subtotal'
+                  }
+                  type="text"
+                  inputMode="decimal"
+                  value={novoItemValorTotal}
+                  onChange={e => setNovoItemValorTotal(e.target.value)}
+                  title="Subtotal exato do item na cotação (opcional — preencha se o orçamento do fornecedor tiver centavos de arredondamento)"
+                  style={{ width: 92, background: C.bgPanel, border: `1px solid ${novoItemValorTotal ? 'rgba(16, 185, 129, 0.55)' : C.border}`, color: '#10B981', fontSize: 12, fontWeight: 700, padding: '6px 8px', borderRadius: 4, textAlign: 'right', outline: 'none' }}
                 />
                 <button
                   type="submit"
@@ -4696,7 +4798,7 @@ export function SuprimentoCardDrawer({
                         <tr key={chk.id} style={{ borderBottom: '1px solid #E5E7EB', background: '#FFFFFF', color: '#111827' }}>
                           <td style={{ padding: '7px 6px', color: '#374151', fontWeight: 700 }}>{idx + 1}</td>
                           <td style={{ padding: '7px 8px', fontWeight: 800, color: '#111827' }}>{chk.descricao}</td>
-                          <td style={{ padding: '7px 6px', textAlign: 'center', fontWeight: 900, color: '#111827' }}>{chk.qtd_pedida}</td>
+                          <td style={{ padding: '7px 6px', textAlign: 'center', fontWeight: 900, color: '#111827' }}>{Number(parseNumeroBR(chk.qtd_pedida)).toLocaleString('pt-BR', { maximumFractionDigits: 4 })}</td>
                           <td style={{ padding: '7px 6px', textAlign: 'center', fontWeight: 700, color: '#374151' }}>{chk.unidade}</td>
                           <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'monospace', color: unitario !== null ? '#111827' : '#9CA3AF', whiteSpace: 'nowrap' }}>
                             {unitario !== null ? formatBRL(unitario) : '—'}
