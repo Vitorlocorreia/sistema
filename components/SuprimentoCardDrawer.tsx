@@ -38,6 +38,7 @@ import { C } from '@/lib/tokens'
 import { toast } from '@/components/Toast'
 import { DgennyCotacaoTab } from '@/components/DgennyCotacaoTab'
 import { isFornecedorBloqueado, getMotivoBloqueioFornecedor, alternarBloqueioFornecedor } from '@/lib/fornecedor-status'
+import { analisarRiscoCompra } from '@/lib/antifraude'
 import { SuprimentoContratoTab } from '@/components/SuprimentoContratoTab'
 
 export interface ItemChecklist {
@@ -3480,6 +3481,40 @@ export function SuprimentoCardDrawer({
                 )}
               </div>
 
+              {/* Alerta Anti-Fraude (Divergência de Telefone, Antecipado/PIX, Sem CNPJ) */}
+              {(() => {
+                const riscoCard = analisarRiscoCompra({
+                  valor: valorCardEfetivo,
+                  condicaoPagamento: condicaoCompraEfetiva,
+                  formaPagamento: item.forma_pagamento,
+                  observacoes: item.observacoes_oc,
+                  vendedorTelefone: vendedorTelefoneSalvo,
+                  fornecedor: fornecedorCadastradoMatch
+                })
+                if (riscoCard.alertas.length === 0) return null
+                return (
+                  <div style={{
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1.5px solid rgba(239, 68, 68, 0.45)',
+                    borderRadius: 6,
+                    padding: '9px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    fontSize: 10.5,
+                    color: '#FCA5A5'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 900, color: '#EF4444', textTransform: 'uppercase', fontSize: 10 }}>
+                      <ShieldCheck size={14} color="#EF4444" />
+                      <span>🚨 Alertas de Conferência Anti-Fraude</span>
+                    </div>
+                    {riscoCard.alertas.map((msg, idx) => (
+                      <div key={idx} style={{ lineHeight: 1.35, fontWeight: 600 }}>• {msg}</div>
+                    ))}
+                  </div>
+                )
+              })()}
+
               {/* Alerta de Fornecedor Bloqueado */}
               {fornecedorCadastradoMatch && isFornecedorBloqueado(fornecedorCadastradoMatch) && (
                 <div style={{
@@ -4662,6 +4697,9 @@ export function SuprimentoCardDrawer({
               </div>
               <div style={{ marginTop: 3, color: '#111827' }}>
                 <strong>ENDEREÇO:</strong> RUA SERRA DE BOTUCATU Nº 878 – SALA 1503 - VLA GOMES CARDIM – SÃO PAULO – SP – CEP: 03.317-000
+              </div>
+              <div style={{ marginTop: 4, paddingTop: 4, borderTop: '1px dashed #93C5FD', fontSize: 9.5, fontWeight: 800, color: '#1E40AF' }}>
+                🔒 SEGURANÇA FINANCEIRA: Pagamentos da JWA S.A. são efetuados exclusivamente para conta/PIX/boleto de titularidade do mesmo CNPJ oficial do fornecedor contratado.
               </div>
             </div>
 

@@ -57,6 +57,7 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { NotificationCenter } from '@/components/NotificationCenter'
 import { SuprimentoCardDrawer, ColaboradorOption, isVictorAjame } from '@/components/SuprimentoCardDrawer'
 import { isFornecedorBloqueado, getMotivoBloqueioFornecedor } from '@/lib/fornecedor-status'
+import { analisarRiscoCompra } from '@/lib/antifraude'
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 
@@ -687,7 +688,9 @@ export default function SuprimentosPage() {
     anexo_url: '',
     lancar_financeiro: true,
     copiar_oc_ao_aprovar: true,
-    enviar_oc_dgenny: true
+    enviar_oc_dgenny: true,
+    confirmei_telefone_oficial: false,
+    confirmei_cnpj_beneficiario: false
   })
   const [salvandoAprovacao, setSalvandoAprovacao] = useState(false)
 
@@ -1312,12 +1315,29 @@ export default function SuprimentosPage() {
       toast('Acesso restrito: Somente o login de Victor Ajame pode aprovar pedidos para a Coluna 4.', 'error')
       return
     }
+    const fornMatchAprov = fornecedores.find(
+      f =>
+        (f.nome_fantasia && item.fornecedor && f.nome_fantasia.toLowerCase() === item.fornecedor.toLowerCase()) ||
+        (f.razao_social && item.fornecedor && f.razao_social.toLowerCase() === item.fornecedor.toLowerCase())
+    )
+    const riscoAprov = analisarRiscoCompra({
+      valor: item.valor,
+      condicaoPagamento: item.condicao_pagamento,
+      formaPagamento: item.forma_pagamento,
+      observacoes: item.observacoes_oc,
+      vendedorTelefone: item.dados_contrato?.vendedor_telefone,
+      fornecedor: fornMatchAprov
+    })
+    const avisoRiscoTxt = riscoAprov.alertas.length > 0
+      ? `\n\n🚨 ALERTAS ANTI-FRAUDE:\n• ${riscoAprov.alertas.join('\n• ')}`
+      : ''
+
     const ok = await confirm(
-      'Aprovação de Compra (Diretoria)',
-      `Deseja aprovar e liberar o pedido "${item.titulo}"? Ele será movido para a Coluna 4 (Em Trânsito) para programação financeira e entrega pelo time de Suprimentos / Obra.`,
+      riscoAprov.alertas.length > 0 ? '🚨 Aprovação de Compra (Conferência Anti-Fraude)' : 'Aprovação de Compra (Diretoria)',
+      `Deseja aprovar e liberar o pedido "${item.titulo}" (Fornecedor: ${item.fornecedor || 'A definir'} · CNPJ: ${fornMatchAprov?.cnpj || 'NÃO CADASTRADO'} · Tel Oficial: ${fornMatchAprov?.telefone || 'N/D'})?${avisoRiscoTxt}`,
       {
         confirmLabel: 'Sim, Liberar Compra',
-        confirmColor: C.amber
+        confirmColor: riscoAprov.alertas.length > 0 ? '#EF4444' : C.amber
       }
     )
     if (!ok) return
@@ -1469,7 +1489,9 @@ export default function SuprimentosPage() {
       anexo_url: '',
       lancar_financeiro: forcarLancamentoFinanceiro,
       copiar_oc_ao_aprovar: true,
-      enviar_oc_dgenny: true
+      enviar_oc_dgenny: true,
+      confirmei_telefone_oficial: false,
+      confirmei_cnpj_beneficiario: false
     })
     setModalAprovarOpen(true)
   }
@@ -1492,9 +1514,21 @@ export default function SuprimentosPage() {
       return toast(`O fornecedor "${fornAprovCheck.nome_fantasia || fornAprovCheck.razao_social}" está BLOQUEADO! Desbloqueie-o ou escolha outro fornecedor.`, 'error')
     }
 
+    const riscoLanc = analisarRiscoCompra({
+      valor: valorNum,
+      condicaoPagamento: aprovForm.condicao_pagamento,
+      formaPagamento: aprovForm.forma_pagamento,
+      observacoes: aprovForm.observacoes_oc,
+      vendedorTelefone: itemSelecionado.dados_contrato?.vendedor_telefone,
+      fornecedor: fornAprovCheck
+    })
+
     if (aprovForm.lancar_financeiro) {
       if (!aprovForm.fornecedor_id) return toast('Selecione o fornecedor vencedor da cotação para lançar no Financeiro.', 'error')
       if (!valorNum || valorNum <= 0) return toast('Informe o valor final aprovado da compra para lançar no Financeiro.', 'error')
+      if (riscoLanc.exigeConferencia && (!aprovForm.confirmei_telefone_oficial || !aprovForm.confirmei_cnpj_beneficiario)) {
+        return toast('Conferência Anti-Fraude obrigatória: confirme o telefone oficial do fornecedor e o CNPJ/titular do beneficiário antes de enviar ao Financeiro.', 'error')
+      }
     }
 
     setSalvandoAprovacao(true)
@@ -1570,8 +1604,20 @@ export default function SuprimentosPage() {
         const descricaoTexto = `[OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}] ${itemSelecionado.titulo} (${itemSelecionado.quantidade || ''} ${itemSelecionado.unidade || ''}) - Obra: ${nomeObra}`
 
         const limiteAprovacaoFinanceiro = 30000
+        const motivoBloqueioConta =
+          riscoLanc.isAntecipado && valorNum > limiteAprovacaoFinanceiro
+            ? 'Pagamento Antecipado e valor acima de R$ 30.000,00'
+            : riscoLanc.isAntecipado
+            ? 'Pagamento Antecipado (trava anti-fraude)'
+            : valorNum > limiteAprovacaoFinanceiro
+            ? 'Valor acima de R$ 30.000,00'
+            : ''
         const statusInicialConta: 'Lançado' | 'Bloqueado' =
-          valorNum > limiteAprovacaoFinanceiro ? 'Bloqueado' : 'Lançado'
+          (valorNum > limiteAprovacaoFinanceiro || riscoLanc.isAntecipado) ? 'Bloqueado' : 'Lançado'
+
+        const seloConferencia = riscoLanc.exigeConferencia
+          ? ` [Conferência Anti-Fraude confirmada por ${colaboradorAtivo?.nome || 'Suprimentos'}: Tel Oficial + CNPJ Beneficiário]`
+          : ''
 
         const historicoInicial = [{
           id: String(Date.now()),
@@ -1579,8 +1625,8 @@ export default function SuprimentosPage() {
           tipo: 'aprovacao_suprimentos',
           autor: colaboradorAtivo?.nome || 'Suprimentos',
           descricao: statusInicialConta === 'Bloqueado'
-            ? `Compra enviada pela esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}) com valor superior a R$ 30.000,00. Registrada com status Bloqueado para liberação da Diretoria.`
-            : `Compra aprovada na esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}). Lançamento gerado automaticamente para conferência e liquidação.`
+            ? `Compra enviada pela esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}) — ${motivoBloqueioConta}. Registrada como BLOQUEADO para liberação da Diretoria.${seloConferencia}`
+            : `Compra aprovada na esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}). Lançamento gerado automaticamente para conferência e liquidação.${seloConferencia}`
         }]
 
         const empresaIdFinal = aprovForm.empresa_id || colaboradorAtivo?.empresa_id || 'eaeedfef-3488-4d74-938f-11a21a5e570a'
@@ -1590,6 +1636,10 @@ export default function SuprimentosPage() {
           fornecedor_id: selectedForn?.id || null,
           tipo: 'pagar',
           status: statusInicialConta,
+          pagamento_antecipado: riscoLanc.isAntecipado,
+          justificativa_antecipacao: riscoLanc.isAntecipado
+            ? `Condição Suprimentos: ${aprovForm.condicao_pagamento} (${aprovForm.forma_pagamento || 'A definir'})`
+            : null,
           descricao: descricaoTexto,
           valor: valorNum,
           data_vencimento: aprovForm.data_vencimento,
@@ -4779,12 +4829,95 @@ export default function SuprimentosPage() {
                 })()}
               </div>
 
-              {aprovForm.lancar_financeiro && parseMoedaBR(aprovForm.valor_final) > 30000 && (
-                <div style={{ background: 'rgba(249, 115, 22, 0.12)', border: '1px solid rgba(249, 115, 22, 0.4)', borderRadius: 6, padding: '8px 12px', fontSize: 11, color: '#FB923C', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <ShieldCheck size={15} />
-                  <span>Valor acima de R$ 30.000,00: o lançamento cairá automaticamente como <strong>Bloqueado</strong> no Financeiro para liberação da Diretoria.</span>
-                </div>
-              )}
+              {(() => {
+                const fornModal = fornecedores.find(f => f.id === aprovForm.fornecedor_id)
+                const valModal = parseMoedaBR(aprovForm.valor_final)
+                const riscoModal = analisarRiscoCompra({
+                  valor: valModal,
+                  condicaoPagamento: aprovForm.condicao_pagamento,
+                  formaPagamento: aprovForm.forma_pagamento,
+                  observacoes: aprovForm.observacoes_oc,
+                  vendedorTelefone: itemSelecionado?.dados_contrato?.vendedor_telefone,
+                  fornecedor: fornModal
+                })
+                const vaiBloquear = aprovForm.lancar_financeiro && (valModal > 30000 || riscoModal.isAntecipado)
+                if (!vaiBloquear && !riscoModal.exigeConferencia) return null
+                return (
+                  <div style={{
+                    background: riscoModal.alertas.length > 0 ? 'rgba(239, 68, 68, 0.08)' : 'rgba(249, 115, 22, 0.1)',
+                    border: `1.5px solid ${riscoModal.alertas.length > 0 ? 'rgba(239, 68, 68, 0.45)' : 'rgba(249, 115, 22, 0.4)'}`,
+                    borderRadius: 6,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    fontSize: 11
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 900, color: riscoModal.alertas.length > 0 ? '#EF4444' : '#FB923C', textTransform: 'uppercase', fontSize: 10.5 }}>
+                      <ShieldCheck size={15} />
+                      <span>🛡️ Conferência Anti-Fraude & Dados Oficiais do Fornecedor</span>
+                    </div>
+
+                    {fornModal && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 5, padding: '7px 9px', fontSize: 10.5 }}>
+                        <div>
+                          <span style={{ color: C.inkSoft, display: 'block', fontSize: 9, textTransform: 'uppercase' }}>CNPJ / CPF Oficial Cadastrado</span>
+                          <strong style={{ color: fornModal.cnpj ? '#10B981' : '#EF4444', fontFamily: 'monospace' }}>
+                            {fornModal.cnpj || '⚠️ NÃO CADASTRADO'}
+                          </strong>
+                        </div>
+                        <div>
+                          <span style={{ color: C.inkSoft, display: 'block', fontSize: 9, textTransform: 'uppercase' }}>Telefone / Vendedor Oficial</span>
+                          <strong style={{ color: riscoModal.telefoneDivergente ? '#EF4444' : C.ink }}>
+                            {fornModal.telefone || 'Não cadastrado'}{fornModal.responsavel ? ` (${fornModal.responsavel})` : ''}
+                          </strong>
+                        </div>
+                        <div style={{ gridColumn: '1 / -1' }}>
+                          <span style={{ color: C.inkSoft, display: 'block', fontSize: 9, textTransform: 'uppercase' }}>Chave PIX / Dados Bancários Oficiais</span>
+                          <strong style={{ color: (fornModal.pix || fornModal.conta) ? C.ink : '#F59E0B' }}>
+                            {fornModal.pix ? `PIX: ${fornModal.pix}` : (fornModal.banco || fornModal.conta) ? `${fornModal.banco || ''} Ag ${fornModal.agencia || ''} Cc ${fornModal.conta || ''}` : '⚠️ Nenhum PIX/conta oficial cadastrado no fornecedor'}
+                          </strong>
+                        </div>
+                      </div>
+                    )}
+
+                    {riscoModal.alertas.map((al, i) => (
+                      <div key={i} style={{ color: '#FCA5A5', fontSize: 10.5, fontWeight: 700, lineHeight: 1.35 }}>
+                        • {al}
+                      </div>
+                    ))}
+
+                    {vaiBloquear && (
+                      <div style={{ color: '#FB923C', fontSize: 10.5, fontWeight: 800 }}>
+                        🔒 Este lançamento entrará automaticamente como <strong>BLOQUEADO</strong> no Financeiro ({riscoModal.isAntecipado ? 'Pagamento Antecipado' : 'Acima de R$ 30.000,00'}) até liberação da Diretoria.
+                      </div>
+                    )}
+
+                    {aprovForm.lancar_financeiro && riscoModal.exigeConferencia && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2, paddingTop: 6, borderTop: `1px dashed ${C.border}` }}>
+                        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 7, cursor: 'pointer', color: C.ink, fontSize: 10.5, fontWeight: 700 }}>
+                          <input
+                            type="checkbox"
+                            checked={aprovForm.confirmei_telefone_oficial}
+                            onChange={e => setAprovForm(prev => ({ ...prev, confirmei_telefone_oficial: e.target.checked }))}
+                            style={{ marginTop: 2, accentColor: '#10B981' }}
+                          />
+                          <span>Confirmei a negociação pelo <strong>telefone oficial cadastrado</strong> do fornecedor (não apenas por contato avulso).</span>
+                        </label>
+                        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 7, cursor: 'pointer', color: C.ink, fontSize: 10.5, fontWeight: 700 }}>
+                          <input
+                            type="checkbox"
+                            checked={aprovForm.confirmei_cnpj_beneficiario}
+                            onChange={e => setAprovForm(prev => ({ ...prev, confirmei_cnpj_beneficiario: e.target.checked }))}
+                            style={{ marginTop: 2, accentColor: '#10B981' }}
+                          />
+                          <span>Confirmei que o <strong>CNPJ e o titular do PIX/boleto</strong> pertencem exatamente ao fornecedor oficial acima.</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>

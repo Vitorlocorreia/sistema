@@ -14,6 +14,7 @@ import { C } from '@/lib/tokens'
 import { PageTitle } from '@/components/PageTitle'
 import { supabase, fetchAllChunks } from '@/lib/supabase'
 import { toast } from '@/components/Toast'
+import { isPagamentoAntecipado } from '@/lib/antifraude'
 import {
   isFornecedorBloqueado,
   getMotivoBloqueioFornecedor,
@@ -5820,11 +5821,32 @@ function HistoricoTab({ colaboradorAtivo, permissaoAtiva, confirm, prompt, initi
     const conta = contas.find(c => c.id === id)
     if (!conta) return
 
+    const isContaAntecipada = Boolean(conta.pagamento_antecipado || isPagamentoAntecipado('', conta.observacoes))
+    const indoParaPagamento = status === 'Liberado/OK' || status === 'A pagar' || status === 'Pago' || status === 'Pago sem Nota Fiscal'
+    let confirmouAntiFraude = false
+
+    if (conta.tipo === 'pagar' && indoParaPagamento && (isContaAntecipada || conta.status === 'Bloqueado')) {
+      const fornNome = conta.fornecedor?.razao_social || conta.fornecedor?.nome_fantasia || 'Fornecedor não vinculado'
+      const fornCnpj = conta.fornecedor?.cnpj || '⚠️ NÃO CADASTRADO'
+      const fornBanco = [conta.fornecedor?.banco, conta.fornecedor?.agencia ? `Ag ${conta.fornecedor.agencia}` : '', conta.fornecedor?.conta ? `Cc ${conta.fornecedor.conta}` : ''].filter(Boolean).join(' · ') || 'Não cadastrado'
+      const fornPix = conta.fornecedor?.pix || 'Não cadastrado'
+      const okSeguranca = await confirm(
+        '🛡️ Conferência Anti-Fraude Obrigatória',
+        `Esta conta é ${isContaAntecipada ? 'PAGAMENTO ANTECIPADO' : 'BLOQUEADA (Alçada Diretoria)'} no valor de ${fmt(conta.valor)}.\n\nFornecedor Oficial: ${fornNome}\nCNPJ/CPF Oficial: ${fornCnpj}\nPIX Oficial: ${fornPix}\nDados Bancários Oficiais: ${fornBanco}\n\nVocê confirma que o CNPJ e o titular do PIX/boleto no banco correspondem exatamente ao fornecedor oficial acima?`,
+        {
+          confirmLabel: `Sim, Conferi CNPJ e Mover p/ ${status}`,
+          confirmColor: '#EF4444'
+        }
+      )
+      if (!okSeguranca) return
+      confirmouAntiFraude = true
+    }
+
     const payload: Record<string, any> = { status }
     if (status === 'Pago' || status === 'Pago sem Nota Fiscal') payload.pago_em = new Date().toISOString()
     if (status !== 'Pago' && status !== 'Pago sem Nota Fiscal') payload.pago_em = null
     
-    let descLog = `Status alterado de "${conta.status}" para "${status}"`
+    let descLog = `Status alterado de "${conta.status}" para "${status}"${confirmouAntiFraude ? ' [Conferência Anti-Fraude de CNPJ/Beneficiário confirmada]' : ''}`
 
     if (status === 'Negado') {
       const justificativa = await prompt?.(
@@ -7522,6 +7544,13 @@ function HistoricoTab({ colaboradorAtivo, permissaoAtiva, confirm, prompt, initi
                           }}>
                             {c.status === 'Bloqueado' ? 'BLOQUEADO' : c.status === 'Atenção' ? '⚠️ ATENÇÃO' : c.status === 'Aguardando aprovação' ? 'AGUARDANDO APROVAÇÃO' : c.status === 'Pago sem Nota Fiscal' ? 'PAGA S/NF' : c.status === 'Estornado' ? 'ESTORNADO' : (c.status || 'LANÇADO').toUpperCase()}
                           </span>
+                          {!pago && c.status !== 'Negado' && c.status !== 'Estornado' && (c.pagamento_antecipado || isPagamentoAntecipado('', c.observacoes)) && (
+                            <div style={{ marginTop: 4 }}>
+                              <span style={{ fontSize: 8.5, fontWeight: 900, padding: '2px 5px', borderRadius: 3, background: 'rgba(239, 68, 68, 0.16)', color: '#EF4444', border: '1px solid rgba(239, 68, 68, 0.4)', whiteSpace: 'nowrap' }}>
+                                🚨 ANTECIPADO · CONFERIR CNPJ
+                              </span>
+                            </div>
+                          )}
                           {c.criado_por && (
                             <div style={{ fontSize: 9, color: C.inkSoft, marginTop: 4 }}>
                               Por: {c.criado_por}
