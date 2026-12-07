@@ -1600,8 +1600,9 @@ export default function SuprimentosPage() {
 
       // 2. Criar Lançamento na tabela 'contas' se lancar_financeiro === true
       if (aprovForm.lancar_financeiro) {
-        const observacaoTexto = `Suprimentos ID: ${itemSelecionado.id} | Solicitante: ${itemSelecionado.solicitante || 'Canteiro'} | Prioridade: ${itemSelecionado.prioridade.toUpperCase()} | Condição: ${aprovForm.condicao_pagamento}${aprovForm.forma_pagamento ? ' | Forma: ' + aprovForm.forma_pagamento : ''}${aprovForm.tipo_frete ? ' | Frete: ' + aprovForm.tipo_frete : ''}${aprovForm.observacoes_oc ? ' | Obs OC: ' + aprovForm.observacoes_oc : ''}`
-        const descricaoTexto = `[OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}] ${itemSelecionado.titulo} (${itemSelecionado.quantidade || ''} ${itemSelecionado.unidade || ''}) - Obra: ${nomeObra}`
+        const codigoOC = itemSelecionado.codigo?.trim() || `OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}`
+        const observacaoTexto = `Suprimentos ID: ${itemSelecionado.id} | OC: ${codigoOC} | Solicitante: ${itemSelecionado.solicitante || 'Canteiro'} | Prioridade: ${itemSelecionado.prioridade.toUpperCase()} | Condição: ${aprovForm.condicao_pagamento}${aprovForm.forma_pagamento ? ' | Forma: ' + aprovForm.forma_pagamento : ''}${aprovForm.tipo_frete ? ' | Frete: ' + aprovForm.tipo_frete : ''}${aprovForm.observacoes_oc ? ' | Obs OC: ' + aprovForm.observacoes_oc : ''}`
+        const descricaoTexto = `[${codigoOC}] ${itemSelecionado.titulo} (${itemSelecionado.quantidade || ''} ${itemSelecionado.unidade || ''}) - Obra: ${nomeObra}`
 
         const limiteAprovacaoFinanceiro = 30000
         const motivoBloqueioConta =
@@ -1625,8 +1626,8 @@ export default function SuprimentosPage() {
           tipo: 'aprovacao_suprimentos',
           autor: colaboradorAtivo?.nome || 'Suprimentos',
           descricao: statusInicialConta === 'Bloqueado'
-            ? `Compra enviada pela esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}) — ${motivoBloqueioConta}. Registrada como BLOQUEADO para liberação da Diretoria.${seloConferencia}`
-            : `Compra aprovada na esteira de Suprimentos (OC-${itemSelecionado.id.slice(0, 6).toUpperCase()}). Lançamento gerado automaticamente para conferência e liquidação.${seloConferencia}`
+            ? `Compra enviada pela esteira de Suprimentos (${codigoOC}) — ${motivoBloqueioConta}. Registrada como BLOQUEADO para liberação da Diretoria.${seloConferencia}`
+            : `Compra aprovada na esteira de Suprimentos (${codigoOC}). Lançamento gerado automaticamente para conferência e liquidação.${seloConferencia}`
         }]
 
         const empresaIdFinal = aprovForm.empresa_id || colaboradorAtivo?.empresa_id || 'eaeedfef-3488-4d74-938f-11a21a5e570a'
@@ -4008,7 +4009,7 @@ export default function SuprimentosPage() {
                       <td style={{ padding: '10px 12px' }}>
                         <div style={{ fontWeight: 800, color: C.ink }}>{item.titulo}</div>
                         <div style={{ fontSize: 10, color: C.inkSoft, fontFamily: 'monospace', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>OC-{item.id.slice(0, 6).toUpperCase()} · {item.quantidade || ''} {item.unidade || ''}</span>
+                          <span>{item.codigo?.trim() || `OC-${item.id.slice(0, 6).toUpperCase()}`} · {item.quantidade || ''} {item.unidade || ''}</span>
                           {totalChk > 0 && (
                             <span style={{ color: entregues === totalChk ? '#10B981' : C.amber, fontWeight: 700 }}>
                               ☑ {entregues}/{totalChk}

@@ -746,6 +746,27 @@ export function SuprimentoCardDrawer({
     }
   }
 
+  async function sincronizarCodigoNoFinanceiro(novoCodigoStr: string | null) {
+    if (!contaVinculada?.id || !item?.id) return
+    try {
+      const codigoFinal = novoCodigoStr?.trim() || `OC-${item.id.slice(0, 6).toUpperCase()}`
+      const { data: contaAtual } = await supabase
+        .from('contas')
+        .select('id, descricao')
+        .eq('id', contaVinculada.id)
+        .single()
+      if (!contaAtual?.descricao) return
+
+      const novaDesc = /^\[[^\]]+\]\s*/.test(contaAtual.descricao)
+        ? contaAtual.descricao.replace(/^\[[^\]]+\]\s*/, `[${codigoFinal}] `)
+        : `[${codigoFinal}] ${contaAtual.descricao}`
+
+      if (novaDesc !== contaAtual.descricao) {
+        await supabase.from('contas').update({ descricao: novaDesc }).eq('id', contaVinculada.id)
+      }
+    } catch {}
+  }
+
   // 1.2 ATUALIZAR CÓDIGO DO CARTÃO
   async function handleSalvarCodigo() {
     if (novoCodigo.trim() === (item.codigo || '')) {
@@ -765,6 +786,7 @@ export function SuprimentoCardDrawer({
         { codigo: novo || null }
       )
       if (ok) {
+        await sincronizarCodigoNoFinanceiro(novo || null)
         setEditandoCodigo(false)
         toast('Código do cartão atualizado com sucesso.', 'success')
       }
@@ -1179,6 +1201,9 @@ export function SuprimentoCardDrawer({
 
       const ok = await registrarMexida('edicao_geral_ficha', detalheAuditoria, undefined, undefined, updatePayload)
       if (ok) {
+        if (limpoCodigo !== (item.codigo || null)) {
+          await sincronizarCodigoNoFinanceiro(limpoCodigo)
+        }
         setModoEdicaoCompleta(false)
         toast('Ficha do pedido e log de auditoria salvos com sucesso.', 'success')
       }
