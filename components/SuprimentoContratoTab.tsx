@@ -260,6 +260,7 @@ export function SuprimentoContratoTab({
       const empNome = emp ? (emp.nome_fantasia || emp.razao_social) : ''
 
       const dadosContratoPayload = {
+        ...(item.dados_contrato || {}),
         tipo_demanda: tipoDemanda,
         empresa_id: empresaId || null,
         empresa_nome: empNome || null,

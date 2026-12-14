@@ -324,7 +324,7 @@ function FinanceiroContent() {
           pode_aprovar: activeUser.pode_aprovar ?? perm?.pode_aprovar ?? false,
           limite_valor: activeUser.limite_valor ?? perm?.limite_valor ?? 0,
           apps: activeUser.apps || perm?.apps || 'financeiro',
-          abas_financeiro: activeUser.abas_financeiro || perm?.abas_financeiro || null,
+          abas_financeiro: activeUser.abas_financeiro ?? null,
           pode_alterar_status: activeUser.pode_alterar_status ?? perm?.pode_alterar_status ?? true,
           pode_excluir_lancamento: activeUser.pode_excluir_lancamento ?? perm?.pode_excluir_lancamento ?? false,
           pode_ver_salario: activeUser.pode_ver_salario ?? perm?.pode_ver_salario ?? false,
@@ -366,29 +366,33 @@ function FinanceiroContent() {
   // Retorna a lista de abas visíveis de acordo com as permissões reais do cargo
   function getAbasPermitidas() {
     const isAdminGeral = colaboradorAtivo?.cargo === 'admin_geral'
+    if (isAdminGeral) {
+      return ['historico', 'contas', 'empresas', 'fornecedores', 'obras', 'permissoes']
+    }
 
-    // Se o cargo/usuário tem abas_financeiro configurado, usa ele
-    const abasConfig = (colaboradorAtivo?.override_permissoes
+    const appsStr = (colaboradorAtivo?.override_permissoes ? colaboradorAtivo.apps : permissaoAtiva?.apps) || ''
+    const appsList = appsStr.split(',').map(item => item.trim()).filter(Boolean)
+    const temAppFinanceiro = appsList.includes('financeiro')
+
+    const abasConfig = colaboradorAtivo?.override_permissoes
       ? colaboradorAtivo.abas_financeiro
-      : permissaoAtiva?.abas_financeiro)
+      : permissaoAtiva?.abas_financeiro
 
     if (abasConfig !== null && abasConfig !== undefined) {
       const abas = abasConfig.split(',').map(a => a.trim()).filter(Boolean)
-      if (isAdminGeral && !abas.includes('permissoes')) abas.push('permissoes')
       if (abas.includes('dashboard') && !abas.includes('obras')) abas.push('obras')
       return abas
     }
 
-    // Fallback legado baseado nas permissões individuais
-    const apps = (colaboradorAtivo?.override_permissoes ? colaboradorAtivo.apps : permissaoAtiva?.apps) || ''
-    const tem = (app: string) => apps.split(',').map(item => item.trim()).includes(app)
+    // Fallback legado quando abas_financeiro ainda é null
     const abas: string[] = []
-    abas.push('historico')
-    if (tem('financeiro')) abas.push('contas')
+    if (temAppFinanceiro) {
+      abas.push('historico')
+      abas.push('contas')
+    }
     if (permissaoAtiva?.pode_empresas) abas.push('empresas')
     if (permissaoAtiva?.pode_fornecedores) abas.push('fornecedores')
-    if (tem('obras') || isAdminGeral) abas.push('obras')
-    if (isAdminGeral) abas.push('permissoes')
+    if (temAppFinanceiro && appsList.includes('obras')) abas.push('obras')
     return abas
   }
 
@@ -396,12 +400,12 @@ function FinanceiroContent() {
   useEffect(() => {
     if (colaboradorAtivo) {
       const permitidas = getAbasPermitidas()
-      if (!permitidas.includes(tab)) {
-        handleTabChange((permitidas[0] as Tab) || 'historico')
+      if (permitidas.length > 0 && !permitidas.includes(tab)) {
+        handleTabChange(permitidas[0] as Tab)
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colaboradorAtivo?.cargo, colaboradorAtivo?.abas_financeiro, permissaoAtiva?.abas_financeiro])
+  }, [colaboradorAtivo?.cargo, colaboradorAtivo?.abas_financeiro, colaboradorAtivo?.apps, permissaoAtiva?.abas_financeiro, permissaoAtiva?.apps])
 
   if (loadingAcesso) {
     return <p style={{ color: C.inkSoft, fontSize: 13 }}>Carregando permissões...</p>
@@ -409,6 +413,29 @@ function FinanceiroContent() {
 
   const cargoNome = colaboradorAtivo ? NOMES_CARGOS[colaboradorAtivo.cargo] : '—'
   const abasVisiveis = getAbasPermitidas()
+
+  if (colaboradorAtivo && colaboradorAtivo.cargo !== 'admin_geral' && abasVisiveis.length === 0) {
+    return (
+      <div style={{
+        minHeight: '60vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        padding: 32,
+        gap: 10
+      }}>
+        <Shield size={28} color={C.amber} />
+        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: C.ink }}>
+          Acesso restrito ao módulo Financeiro
+        </h2>
+        <p style={{ margin: 0, fontSize: 12.5, color: C.inkSoft, maxWidth: 420 }}>
+          Seu usuário ({colaboradorAtivo.nome}) não possui permissão para o módulo Financeiro nem para abas de Fornecedores/Empresas.
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div style={{ minHeight: '100%' }}>
@@ -418,22 +445,24 @@ function FinanceiroContent() {
         titulo="Gestão Financeira & Medições"
         subtitle="Fluxo de caixa, conciliação de contas a pagar/receber, medições de obras e governança orçamentária."
         action={
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => handleTabChange('contas')}
-              style={{
-                ...btn(C.amber),
-                fontSize: 11.5,
-                fontWeight: 900,
-                padding: '7px 14px',
-                boxShadow: '0 4px 12px rgba(245, 158, 11, 0.25)'
-              }}
-            >
-              <Plus size={14} strokeWidth={2.5} /> Lançar Nova Conta
-            </motion.button>
-          </div>
+          abasVisiveis.includes('contas') ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => handleTabChange('contas')}
+                style={{
+                  ...btn(C.amber),
+                  fontSize: 11.5,
+                  fontWeight: 900,
+                  padding: '7px 14px',
+                  boxShadow: '0 4px 12px rgba(245, 158, 11, 0.25)'
+                }}
+              >
+                <Plus size={14} strokeWidth={2.5} /> Lançar Nova Conta
+              </motion.button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -472,14 +501,14 @@ function FinanceiroContent() {
       </div>
 
       {/* Tab content */}
-      {tab === 'empresas' && (
+      {tab === 'empresas' && abasVisiveis.includes('empresas') && (
         <EmpresasTab 
           colaboradorAtivo={colaboradorAtivo!} 
           permissaoAtiva={permissaoAtiva!} 
           confirm={confirm}
         />
       )}
-      {tab === 'fornecedores' && (
+      {tab === 'fornecedores' && abasVisiveis.includes('fornecedores') && (
         <FornecedoresTab 
           colaboradorAtivo={colaboradorAtivo!} 
           permissaoAtiva={permissaoAtiva!} 

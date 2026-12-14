@@ -52,10 +52,12 @@ export class DgennyClient {
       headers['Content-Type'] = 'application/json'
     }
 
+    const timeoutMs = path.includes('/suppliers/search') ? 260000 : 30000
     const response = await fetch(url, {
       ...options,
       headers,
-      cache: 'no-store'
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(timeoutMs)
     })
 
     const data = await response.json().catch(() => null)

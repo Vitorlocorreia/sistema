@@ -543,7 +543,16 @@ function PortalLayoutInner({ children }: { children: React.ReactNode }) {
         return appsAutorizados.includes('obras') || appsAutorizados.includes('financeiro')
       }
       if (item.appId === 'fornecedores') {
-        return appsAutorizados.includes('fornecedores') || appsAutorizados.includes('financeiro') || appsAutorizados.includes('suprimentos')
+        const abasFin = (colaborador?.abas_financeiro || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+        return (
+          appsAutorizados.includes('fornecedores') ||
+          appsAutorizados.includes('financeiro') ||
+          Boolean(colaborador?.pode_fornecedores) ||
+          abasFin.includes('fornecedores')
+        )
       }
       if (item.appId === 'empresas') {
         return appsAutorizados.includes('empresas') || appsAutorizados.includes('financeiro')

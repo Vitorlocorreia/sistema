@@ -34,6 +34,13 @@ import {
 import { C } from '@/lib/tokens'
 import { toast } from '@/components/Toast'
 import { isFornecedorBloqueado } from '@/lib/fornecedor-status'
+import {
+  inferirCidadeUfObra,
+  limparTermoBuscaSuprimento,
+  isFormatoCidadeUF,
+  avaliarFornecedorRadar,
+  extrairUF
+} from '@/lib/dgenny/search-utils'
 
 interface DgennyCotacaoTabProps {
   suprimento: any
@@ -175,8 +182,15 @@ export function DgennyCotacaoTab({
 
   // Busca inteligente de fornecedores na região (Radar dgenny)
   const [abaBuscaAberta, setAbaBuscaAberta] = useState(false)
-  const [termoBusca, setTermoBusca] = useState(suprimento?.titulo || '')
-  const [localBusca, setLocalBusca] = useState(obra?.nome || 'São Paulo, SP')
+  const [termoBusca, setTermoBusca] = useState(() => limparTermoBuscaSuprimento(suprimento?.titulo))
+  const [localBusca, setLocalBusca] = useState(() =>
+    inferirCidadeUfObra(obra?.nome, obra?.endereco, suprimento?.obra_nome_manual)
+  )
+  const [incluirCidadesVizinhas, setIncluirCidadesVizinhas] = useState(false)
+  const [filtrarMesmoEstado, setFiltrarMesmoEstado] = useState(true)
+  const [somenteWhatsappVerificado, setSomenteWhatsappVerificado] = useState(false)
+  const [ultimoLocalBuscado, setUltimoLocalBuscado] = useState('')
+  const searchCorrelationRef = useRef<{ key: string; id: string } | null>(null)
   const [buscando, setBuscando] = useState(false)
   const [tempoBuscaSegundos, setTempoBuscaSegundos] = useState(0)
   const [fornecedoresEncontrados, setFornecedoresEncontrados] = useState<any[]>([])
@@ -326,9 +340,14 @@ export function DgennyCotacaoTab({
       }
     })
 
-    // 4. Fornecedores encontrados no Radar regional e selecionados
+    // 4. Fornecedores encontrados no Radar regional (ignora bloqueados, 0800 e outro estado quando filtro ativo)
     fornecedoresEncontrados.forEach(fn => {
       const phone = normalizePhone(fn.phone || '')
+      const fnName = (fn.name || '').trim().toLowerCase()
+      if (telefonesBloqueados.has(phone) || (fnName && nomesBloqueados.has(fnName))) return
+      const aval = avaliarFornecedorRadar(fn, ultimoLocalBuscado || localBusca)
+      if (aval.is0800) return
+      if (filtrarMesmoEstado && aval.foraDoEstado) return
       if (phone.length >= 12 && !map.has(phone)) {
         map.set(phone, {
           phone,
@@ -339,7 +358,7 @@ export function DgennyCotacaoTab({
     })
 
     return Array.from(map.values())
-  }, [fornecedoresDisponiveis, apiStatus.dgennySuppliers, fornecedoresManuais, fornecedoresEncontrados])
+  }, [fornecedoresDisponiveis, apiStatus.dgennySuppliers, fornecedoresManuais, fornecedoresEncontrados, filtrarMesmoEstado, ultimoLocalBuscado, localBusca])
 
   const fornecedoresListaFiltrada = useMemo(() => {
     const termo = filtroFornecedorLista.trim().toLowerCase()
@@ -579,10 +598,29 @@ export function DgennyCotacaoTab({
 
   // Busca inteligente de fornecedores no Radar dgenny
   const handleBuscarFornecedores = async () => {
-    if (!termoBusca.trim() || !localBusca.trim()) {
-      toast('Informe o material/nicho e a cidade/UF para buscar.', 'warning')
+    const termoLimpo = limparTermoBuscaSuprimento(termoBusca)
+    const localLimpo = localBusca.trim()
+
+    if (!termoLimpo || !localLimpo) {
+      toast('Informe o material/nicho e a Cidade, UF para buscar.', 'warning')
       return
     }
+    if (!isFormatoCidadeUF(localLimpo)) {
+      toast('Informe a localização no formato "Cidade, UF" (ex: Recife, PE). Evite nomes internos de obra.', 'warning')
+      return
+    }
+    if (termoLimpo !== termoBusca.trim()) {
+      setTermoBusca(termoLimpo)
+    }
+
+    const searchKey = `${termoLimpo.toLowerCase()}|${localLimpo.toLowerCase()}|${incluirCidadesVizinhas}`
+    if (searchCorrelationRef.current?.key !== searchKey) {
+      searchCorrelationRef.current = {
+        key: searchKey,
+        id: `jwa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      }
+    }
+
     setBuscando(true)
     try {
       const excludePhones = listaFornecedoresConsolidada
@@ -594,22 +632,48 @@ export function DgennyCotacaoTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          type: termoBusca.trim(),
-          location: localBusca.trim(),
-          limit: 30,
+          type: termoLimpo,
+          location: localLimpo,
+          limit: incluirCidadesVizinhas ? 25 : 15,
           excludePhones,
-          includeNearbyCities: true
+          includeNearbyCities: incluirCidadesVizinhas,
+          correlationId: searchCorrelationRef.current.id
         })
       })
       const data = await res.json()
       if (data.ok) {
-        setFornecedoresEncontrados(data.suppliers || [])
-        toast(`${data.suppliers?.length || 0} fornecedores localizados na região.`, 'success')
+        const rawList: any[] = Array.isArray(data.suppliers) ? data.suppliers : []
+        const sorted = [...rawList].sort((a, b) => {
+          const avA = avaliarFornecedorRadar(a, localLimpo)
+          const avB = avaliarFornecedorRadar(b, localLimpo)
+          const penaltyA = (avA.foraDoEstado ? 4 : 0) + (avA.is0800 ? 4 : 0) + (a.whatsappVerified ? 0 : 2)
+          const penaltyB = (avB.foraDoEstado ? 4 : 0) + (avB.is0800 ? 4 : 0) + (b.whatsappVerified ? 0 : 2)
+          if (penaltyA !== penaltyB) return penaltyA - penaltyB
+          const distA = typeof a.distanceKm === 'number' ? a.distanceKm : 99999
+          const distB = typeof b.distanceKm === 'number' ? b.distanceKm : 99999
+          return distA - distB
+        })
+
+        const locaisCount = sorted.filter(fn => {
+          const av = avaliarFornecedorRadar(fn, localLimpo)
+          return !av.foraDoEstado && !av.is0800
+        }).length
+        const foraCount = sorted.length - locaisCount
+
+        setUltimoLocalBuscado(localLimpo)
+        setFornecedoresEncontrados(sorted)
+        searchCorrelationRef.current = null
+        toast(
+          foraCount > 0
+            ? `${locaisCount} fornecedores em ${extrairUF(localLimpo) || localLimpo} (${foraCount} de fora/0800 filtrados).`
+            : `${sorted.length} fornecedores localizados na região.`,
+          'success'
+        )
       } else {
         toast(data.message || 'Erro na busca de fornecedores', 'error')
       }
     } catch {
-      toast('Erro de rede na busca de fornecedores', 'error')
+      toast('Erro de rede/tempo na busca de fornecedores. Tente novamente para reaproveitar a consulta.', 'error')
     } finally {
       setBuscando(false)
     }
@@ -3836,7 +3900,7 @@ export function DgennyCotacaoTab({
                   type="text"
                   value={termoBusca}
                   onChange={e => setTermoBusca(e.target.value)}
-                  placeholder="Ex: ferramentas, cimento, elétrica..."
+                  placeholder="Ex: material hidráulico, aço, cimento..."
                   style={{
                     width: '100%',
                     background: C.bgPanel,
@@ -3850,16 +3914,16 @@ export function DgennyCotacaoTab({
                 />
               </div>
               <div>
-                <label style={{ fontSize: 10, fontWeight: 700, color: C.inkSoft, textTransform: 'uppercase' }}>Cidade / UF da Obra</label>
+                <label style={{ fontSize: 10, fontWeight: 700, color: C.inkSoft, textTransform: 'uppercase' }}>Cidade, UF da Obra</label>
                 <input
                   type="text"
                   value={localBusca}
                   onChange={e => setLocalBusca(e.target.value)}
-                  placeholder="Ex: São Paulo, SP ou Recife, PE"
+                  placeholder="Ex: Recife, PE ou Igarassu, PE"
                   style={{
                     width: '100%',
                     background: C.bgPanel,
-                    border: `1px solid ${C.border}`,
+                    border: `1px solid ${localBusca && !isFormatoCidadeUF(localBusca) ? '#EF4444' : C.border}`,
                     borderRadius: 5,
                     padding: '6px 8px',
                     fontSize: 11,
@@ -3867,7 +3931,39 @@ export function DgennyCotacaoTab({
                     marginTop: 3
                   }}
                 />
+                {localBusca && !isFormatoCidadeUF(localBusca) && (
+                  <span style={{ fontSize: 9.5, color: '#F87171', display: 'block', marginTop: 2 }}>
+                    Use o formato &quot;Cidade, UF&quot; (ex: Recife, PE) para evitar resultados de outros estados.
+                  </span>
+                )}
               </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontSize: 10.5, color: C.inkSoft }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={incluirCidadesVizinhas}
+                  onChange={e => setIncluirCidadesVizinhas(e.target.checked)}
+                />
+                <span>Ampliar p/ cidades vizinhas</span>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={filtrarMesmoEstado}
+                  onChange={e => setFiltrarMesmoEstado(e.target.checked)}
+                />
+                <span>Ocultar outros estados / 0800</span>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={somenteWhatsappVerificado}
+                  onChange={e => setSomenteWhatsappVerificado(e.target.checked)}
+                />
+                <span>Somente WhatsApp OK</span>
+              </label>
             </div>
 
             <button
@@ -3892,7 +3988,7 @@ export function DgennyCotacaoTab({
               <Search size={12} className={buscando ? 'animate-spin' : ''} />
               {buscando
                 ? `Buscando na região... (${tempoBuscaSegundos}s)`
-                : 'Buscar Fornecedores com WhatsApp Verificado'}
+                : 'Buscar Fornecedores na Região'}
             </button>
 
             {buscando && (
@@ -3916,46 +4012,85 @@ export function DgennyCotacaoTab({
               </div>
             )}
 
-            {fornecedoresEncontrados.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
-                {fornecedoresEncontrados.map((fn: any) => {
-                  const phone = normalizePhone(fn.phone || '')
-                  const marcado = selectedPhones.includes(phone)
-                  return (
-                    <div
-                      key={phone}
-                      onClick={() => togglePhoneSelection(phone)}
-                      style={{
-                        padding: '6px 8px',
-                        borderRadius: 5,
-                        background: marcado ? 'rgba(16, 185, 129, 0.08)' : C.bgPanel,
-                        border: `1px solid ${marcado ? C.green : C.border}`,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        cursor: 'pointer',
-                        fontSize: 11
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 800, color: C.ink }}>{fn.name}</div>
-                        <div style={{ fontSize: 10, color: C.inkSoft }}>
-                          {fn.distanceKm ? `${fn.distanceKm} km · ` : ''}{fn.address || `+${phone}`}
+            {fornecedoresEncontrados.length > 0 && (() => {
+              const localRef = ultimoLocalBuscado || localBusca
+              const avaliados = fornecedoresEncontrados.map(fn => ({
+                fn,
+                aval: avaliarFornecedorRadar(fn, localRef)
+              }))
+              const ocultosEstadoOu0800 = avaliados.filter(x => x.aval.foraDoEstado || x.aval.is0800).length
+              const ocultosSemWpp = avaliados.filter(x => !x.fn.whatsappVerified).length
+              const visiveis = avaliados.filter(({ fn, aval }) => {
+                if (filtrarMesmoEstado && (aval.foraDoEstado || aval.is0800)) return false
+                if (somenteWhatsappVerificado && !fn.whatsappVerified) return false
+                return true
+              })
+
+              return (
+                <>
+                  <div style={{ fontSize: 10, color: C.inkSoft, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                    <span>
+                      Exibindo <strong style={{ color: C.ink }}>{visiveis.length}</strong> de {fornecedoresEncontrados.length} resultados ({extrairUF(localRef) || localRef})
+                    </span>
+                    {(ocultosEstadoOu0800 > 0 || ocultosSemWpp > 0) && (
+                      <span>
+                        {ocultosEstadoOu0800 > 0 && `⚠️ ${ocultosEstadoOu0800} fora do estado/0800 `}
+                        {ocultosSemWpp > 0 && `· ${ocultosSemWpp} sem WhatsApp OK`}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 190, overflowY: 'auto' }}>
+                    {visiveis.map(({ fn, aval }, idx) => {
+                      const phone = normalizePhone(fn.phone || '')
+                      const marcado = selectedPhones.includes(phone)
+                      return (
+                        <div
+                          key={`${phone || 'semfone'}-${idx}`}
+                          onClick={() => phone.length >= 12 && togglePhoneSelection(phone)}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 5,
+                            background: marcado ? 'rgba(16, 185, 129, 0.08)' : C.bgPanel,
+                            border: `1px solid ${aval.foraDoEstado || aval.is0800 ? 'rgba(239, 68, 68, 0.45)' : marcado ? C.green : C.border}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            cursor: phone.length >= 12 ? 'pointer' : 'not-allowed',
+                            fontSize: 11,
+                            gap: 8
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, color: C.ink }}>{fn.name}</div>
+                            <div style={{ fontSize: 10, color: C.inkSoft }}>
+                              {typeof fn.distanceKm === 'number' ? `${fn.distanceKm.toFixed(1)} km · ` : 'Distância N/D · '}
+                              {fn.address || `+${phone}`}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {aval.motivoAlerta && (
+                              <span style={{ fontSize: 9, background: 'rgba(239, 68, 68, 0.14)', color: '#F87171', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                                {aval.motivoAlerta}
+                              </span>
+                            )}
+                            {fn.whatsappVerified ? (
+                              <span style={{ fontSize: 9, background: C.greenDim, color: C.green, padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                                WhatsApp OK
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: 9, background: 'rgba(245, 158, 11, 0.12)', color: C.amber, padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                                Sem WhatsApp
+                              </span>
+                            )}
+                            <input type="checkbox" checked={marcado} readOnly />
+                          </div>
                         </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {fn.whatsappVerified && (
-                          <span style={{ fontSize: 9, background: C.greenDim, color: C.green, padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
-                            WhatsApp OK
-                          </span>
-                        )}
-                        <input type="checkbox" checked={marcado} readOnly />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+                      )
+                    })}
+                  </div>
+                </>
+              )
+            })()}
           </div>
         )}
       </div>
