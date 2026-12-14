@@ -4819,7 +4819,7 @@ export function SuprimentoCardDrawer({
                 <span style={{ color: '#111827', fontWeight: 700 }}>{item.solicitante || 'Não informado'}</span>
               </div>
               <div>
-                <div style={{ color: '#4B5563', fontSize: 10, textTransform: 'uppercase', fontWeight: 800 }}>Engenheiro / Responsável:</div>
+                <div style={{ color: '#4B5563', fontSize: 10, textTransform: 'uppercase', fontWeight: 800 }}>Responsável:</div>
                 <span style={{ color: '#111827', fontWeight: 700 }}>{item.responsavel_nome || 'Não informado'}</span>
               </div>
               <div>
@@ -5084,7 +5084,7 @@ export function SuprimentoCardDrawer({
                       ) : (
                         <>
                           <div style={{ fontSize: 11, fontWeight: 700, color: '#111827' }}>
-                            Responsável Obra: {item.responsavel_nome || 'Engenheiro / Almoxarifado'}
+                            Responsável Obra: {item.responsavel_nome || 'Responsável / Almoxarifado'}
                           </div>
                           <div style={{ fontSize: 10, color: '#4B5563', marginTop: 2 }}>
                             Status atual na esteira: <strong>{item.status}</strong>

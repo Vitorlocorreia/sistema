@@ -4,8 +4,8 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Carteira de Apps — Construtora",
-  description: "Protótipo navegável para apresentação de aplicativos e controle de obras.",
+  title: "JWA S.A. — Engenharia & Construção",
+  description: "Portal operacional de gestão de obras, suprimentos e financeiro — JWA S.A.",
 };
 
 export default function RootLayout({
