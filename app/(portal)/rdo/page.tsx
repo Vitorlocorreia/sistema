@@ -23,6 +23,24 @@ import { useConfirm } from '@/hooks/useConfirm'
 type EfetivoTerceiroForm = { empresa_nome: string; funcao: string; quantidade: string; observacoes: string }
 type PlanejadoExecutadoForm = { servico: string; unidade: string; planejada: string; executada: string; observacoes: string }
 type HistoricoEdicao = { id: string; data: string; autor: string; resumo_alteracao: string; campos: { campo: string; antes: string; depois: string }[] }
+type TipoRegistroRdo = 'CREA' | 'MTE'
+
+function parseRegistroRdo(raw?: string | null): { tipo: TipoRegistroRdo; numero: string } {
+  const val = (raw || '').trim()
+  if (/^MTE\b/i.test(val)) {
+    return { tipo: 'MTE', numero: val.replace(/^MTE\s*[:\-]?\s*/i, '').trim() }
+  }
+  if (/^CREA\b/i.test(val)) {
+    return { tipo: 'CREA', numero: val.replace(/^CREA\s*[:\-]?\s*/i, '').trim() }
+  }
+  return { tipo: 'CREA', numero: val }
+}
+
+function formatRegistroParaSalvar(tipo: TipoRegistroRdo, numero: string): string | null {
+  const clean = numero.trim().replace(/^(?:CREA|MTE)\s*[:\-]?\s*/i, '').trim()
+  if (!clean) return null
+  return tipo === 'MTE' ? `MTE ${clean}` : clean
+}
 
 function TextoExpandivel({ text, maxLength = 120, textColor = C.ink }: { text: string | null | undefined; maxLength?: number; textColor?: string }) {
   const [expanded, setExpanded] = useState(false)
@@ -138,6 +156,7 @@ export default function RDO() {
   const [newResponsavel, setNewResponsavel] = useState('')
   const [newCargo, setNewCargo] = useState('')
   const [colaboradorAtivo, setColaboradorAtivo] = useState<any>(null)
+  const [newRegistroTipo, setNewRegistroTipo] = useState<TipoRegistroRdo>('CREA')
   const [newCrea, setNewCrea] = useState('CREA-SP 999999')
   const [newClimaManha, setNewClimaManha] = useState('Sol')
   const [newClimaTarde, setNewClimaTarde] = useState('Sol')
@@ -165,18 +184,20 @@ export default function RDO() {
   // ─── EDIT MODE STATES ──────────────────────────────────────────────────────
   const [editMode, setEditMode] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
-  const [editGeral, setEditGeral] = useState({ resumo: '', ocorrencias: '', responsavel: '', cargo: '', crea: '', clima_manha: 'Sol', clima_tarde: 'Sol', condicao_solo: 'Seco', efetivo_proprio: '0', efetivo_terceiros: '0', definicao_servico: '', liberacoes: '' })
+  const [editGeral, setEditGeral] = useState({ resumo: '', ocorrencias: '', responsavel: '', cargo: '', registroTipo: 'CREA' as TipoRegistroRdo, crea: '', clima_manha: 'Sol', clima_tarde: 'Sol', condicao_solo: 'Seco', efetivo_proprio: '0', efetivo_terceiros: '0', definicao_servico: '', liberacoes: '' })
   const [editAtividades, setEditAtividades] = useState<string[]>([''])
   const [editEquipamentos, setEditEquipamentos] = useState<{ nome: string; status: 'OPERANDO' | 'PARADO' | 'MANUTENÇÃO' }[]>([{ nome: '', status: 'OPERANDO' }])
   const [editPlanejado, setEditPlanejado] = useState<PlanejadoExecutadoForm[]>([{ servico: '', unidade: '', planejada: '', executada: '', observacoes: '' }])
 
   function openEditMode(rdo: RdoCompleto) {
+    const regParsed = parseRegistroRdo(rdo.crea)
     setEditGeral({
       resumo: rdo.resumo ?? '',
       ocorrencias: rdo.ocorrencias ?? '',
       responsavel: rdo.responsavel ?? '',
       cargo: rdo.cargo ?? '',
-      crea: rdo.crea ?? '',
+      registroTipo: regParsed.tipo,
+      crea: regParsed.numero,
       clima_manha: rdo.clima_manha ?? 'Sol',
       clima_tarde: rdo.clima_tarde ?? 'Sol',
       condicao_solo: rdo.condicao_solo ?? 'Seco',
@@ -475,7 +496,7 @@ export default function RDO() {
         data: newData,
         responsavel: newResponsavel,
         cargo: newCargo,
-        crea: newCrea,
+        crea: formatRegistroParaSalvar(newRegistroTipo, newCrea),
         clima_manha: newClimaManha,
         clima_tarde: newClimaTarde,
         condicao_solo: newCondicaoSolo,
@@ -579,8 +600,9 @@ export default function RDO() {
       check('Resumo', selectedRdo.resumo ?? '', editGeral.resumo)
       check('Ocorrências', selectedRdo.ocorrencias ?? '', editGeral.ocorrencias)
       check('Responsável', selectedRdo.responsavel ?? '', editGeral.responsavel)
+      const registroFinal = formatRegistroParaSalvar(editGeral.registroTipo, editGeral.crea)
       check('Cargo', selectedRdo.cargo ?? '', editGeral.cargo)
-      check('CREA', selectedRdo.crea ?? '', editGeral.crea)
+      check('Registro (CREA/MTE)', selectedRdo.crea ?? '', registroFinal ?? '')
       check('Clima Manhã', selectedRdo.clima_manha ?? '', editGeral.clima_manha)
       check('Clima Tarde', selectedRdo.clima_tarde ?? '', editGeral.clima_tarde)
       check('Cond. Solo', selectedRdo.condicao_solo ?? '', editGeral.condicao_solo)
@@ -603,7 +625,7 @@ export default function RDO() {
         ocorrencias: editGeral.ocorrencias || null,
         responsavel: editGeral.responsavel,
         cargo: editGeral.cargo || null,
-        crea: editGeral.crea || null,
+        crea: registroFinal,
         clima_manha: editGeral.clima_manha,
         clima_tarde: editGeral.clima_tarde,
         condicao_solo: editGeral.condicao_solo,
@@ -1157,14 +1179,32 @@ export default function RDO() {
                         {selectedRdo.obra?.nome ?? 'Obra sem nome'}
                       </h3>
                       {editMode ? (
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginTop: 8 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr', gap: 8, marginTop: 8 }}>
                           <div><span style={labelStyle}>Responsável</span><input style={inputStyle} value={editGeral.responsavel} onChange={e => setEditGeral(f => ({ ...f, responsavel: e.target.value }))} /></div>
                           <div><span style={labelStyle}>Cargo</span><input style={inputStyle} value={editGeral.cargo} onChange={e => setEditGeral(f => ({ ...f, cargo: e.target.value }))} /></div>
-                          <div><span style={labelStyle}>CREA</span><input style={inputStyle} value={editGeral.crea} onChange={e => setEditGeral(f => ({ ...f, crea: e.target.value }))} /></div>
+                          <div>
+                            <span style={labelStyle}>Registro (CREA / MTE)</span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <select
+                                style={{ ...inputStyle, width: 86, flexShrink: 0 }}
+                                value={editGeral.registroTipo}
+                                onChange={e => setEditGeral(f => ({ ...f, registroTipo: e.target.value as TipoRegistroRdo }))}
+                              >
+                                <option value="CREA">CREA</option>
+                                <option value="MTE">MTE</option>
+                              </select>
+                              <input
+                                style={inputStyle}
+                                placeholder={editGeral.registroTipo === 'MTE' ? 'Ex: 0123456/PE' : 'Ex: SP 999999'}
+                                value={editGeral.crea}
+                                onChange={e => setEditGeral(f => ({ ...f, crea: e.target.value }))}
+                              />
+                            </div>
+                          </div>
                         </div>
                       ) : (
                         <p style={{ fontSize: 12, color: C.inkSoft, margin: '4px 0 0' }}>
-                          Responsável Técnico: <strong style={{ color: C.ink }}>{selectedRdo.responsavel}</strong> {selectedRdo.cargo ? `· ${selectedRdo.cargo}` : ''} {selectedRdo.crea ? `· CREA: ${selectedRdo.crea}` : ''}
+                          Responsável: <strong style={{ color: C.ink }}>{selectedRdo.responsavel}</strong> {selectedRdo.cargo ? `· ${selectedRdo.cargo}` : ''} {selectedRdo.crea ? `· ${parseRegistroRdo(selectedRdo.crea).tipo}: ${parseRegistroRdo(selectedRdo.crea).numero || selectedRdo.crea}` : ''}
                         </p>
                       )}
                     </div>
@@ -1837,14 +1877,30 @@ export default function RDO() {
                           />
                         </div>
                         <div>
-                          <label style={labelStyle}>CREA / Registro</label>
-                          <input
-                            type="text"
-                            placeholder="Ex: 506987452-SP"
-                            value={newCrea}
-                            onChange={e => setNewCrea(e.target.value)}
-                            style={{ ...inputStyle, background: C.bgCard }}
-                          />
+                          <label style={labelStyle}>Registro (CREA / MTE)</label>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <select
+                              value={newRegistroTipo}
+                              onChange={e => {
+                                const tipo = e.target.value as TipoRegistroRdo
+                                setNewRegistroTipo(tipo)
+                                if (tipo === 'MTE' && newCrea.trim().toUpperCase() === 'CREA-SP 999999') {
+                                  setNewCrea('')
+                                }
+                              }}
+                              style={{ ...inputStyle, background: C.bgCard, width: 86, flexShrink: 0 }}
+                            >
+                              <option value="CREA">CREA</option>
+                              <option value="MTE">MTE</option>
+                            </select>
+                            <input
+                              type="text"
+                              placeholder={newRegistroTipo === 'MTE' ? 'Ex: 0123456/PE' : 'Ex: 506987452-SP'}
+                              value={newCrea}
+                              onChange={e => setNewCrea(e.target.value)}
+                              style={{ ...inputStyle, background: C.bgCard }}
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2404,9 +2460,9 @@ export default function RDO() {
             <table className="print-table print-meta-table">
               <tbody>
                 <tr>
-                  <td><strong>Responsável Técnico:</strong> {rdo.responsavel}</td>
+                  <td><strong>Responsável:</strong> {rdo.responsavel}</td>
                   <td><strong>Cargo:</strong> {rdo.cargo || '—'}</td>
-                  <td><strong>CREA:</strong> {rdo.crea || '—'}</td>
+                  <td><strong>{parseRegistroRdo(rdo.crea).tipo}:</strong> {parseRegistroRdo(rdo.crea).numero || rdo.crea || '—'}</td>
                 </tr>
                 <tr>
                   <td><strong>Clima (M / T):</strong> {rdo.clima_manha} / {rdo.clima_tarde}</td>
@@ -2567,7 +2623,7 @@ export default function RDO() {
                 <div className="print-stamp-box">
                   <div className="print-stamp-title">✓ ASSINADO DIGITALMENTE VIA SISTEMA JWA</div>
                   <div className="print-stamp-details">
-                    <span><strong>Engenheiro Responsável:</strong> {rdo.responsavel}</span>
+                    <span><strong>Responsável:</strong> {rdo.responsavel}</span>
                     <span><strong>Assinado por:</strong> {rdo.assinado_por || rdo.responsavel}</span>
                     <span><strong>IP de Origem:</strong> {rdo.assinatura_ip}</span>
                     <span><strong>Data/Hora de Autenticação:</strong> {new Date(rdo.assinatura_at).toLocaleString('pt-BR')}</span>
@@ -2582,7 +2638,7 @@ export default function RDO() {
               <div className="print-signatures-lines">
                 <div className="print-sig-line">
                   <div className="line"></div>
-                  <span>Engenheiro Responsável</span>
+                  <span>Responsável</span>
                   <small>{rdo.responsavel}</small>
                 </div>
                 <div className="print-sig-line">
