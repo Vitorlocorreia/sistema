@@ -686,6 +686,7 @@ export default function SuprimentosPage() {
     observacoes_oc: '',
     anexo_file: null as File | null,
     anexo_url: '',
+    anexos_selecionados_urls: [] as string[],
     lancar_financeiro: true,
     copiar_oc_ao_aprovar: true,
     enviar_oc_dgenny: true,
@@ -1487,6 +1488,7 @@ export default function SuprimentosPage() {
       observacoes_oc: item.observacoes_oc || '',
       anexo_file: null,
       anexo_url: '',
+      anexos_selecionados_urls: [],
       lancar_financeiro: forcarLancamentoFinanceiro,
       copiar_oc_ao_aprovar: true,
       enviar_oc_dgenny: true,
@@ -1630,6 +1632,19 @@ export default function SuprimentosPage() {
             : `Compra aprovada na esteira de Suprimentos (${codigoOC}). Lançamento gerado automaticamente para conferência e liquidação.${seloConferencia}`
         }]
 
+        const urlsSelecionadas = Array.from(
+          new Set([
+            ...(Array.isArray(aprovForm.anexos_selecionados_urls) ? aprovForm.anexos_selecionados_urls : []),
+            ...(anexoUrl ? [anexoUrl] : [])
+          ].filter(Boolean))
+        )
+        const comprovanteFinal =
+          urlsSelecionadas.length === 0
+            ? null
+            : urlsSelecionadas.length === 1
+            ? urlsSelecionadas[0]
+            : JSON.stringify(urlsSelecionadas)
+
         const empresaIdFinal = aprovForm.empresa_id || colaboradorAtivo?.empresa_id || 'eaeedfef-3488-4d74-938f-11a21a5e570a'
         const { data: contaInserida, error: contaErr } = await supabase.from('contas').insert({
           empresa_id: empresaIdFinal,
@@ -1647,7 +1662,7 @@ export default function SuprimentosPage() {
           data_previsao: aprovForm.data_vencimento,
           categoria: 'Materiais de Construção',
           observacoes: observacaoTexto,
-          comprovante_url: anexoUrl || null,
+          comprovante_url: comprovanteFinal,
           criado_por: `Suprimentos (${colaboradorAtivo?.nome || 'Automático'})`,
           historico_negociacao: historicoInicial,
           possui_fornecedor: true
@@ -5079,6 +5094,83 @@ export default function SuprimentosPage() {
                 )}
               </div>
 
+              {Array.isArray(itemSelecionado.anexos) && itemSelecionado.anexos.length > 0 && (
+                <div style={{ background: C.bgWhite, border: `1px solid ${C.border}`, borderRadius: 6, padding: '10px 12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ ...labelStyle, marginBottom: 0 }}>
+                      📎 Anexos do Card p/ Compartilhar no Financeiro ({aprovForm.anexos_selecionados_urls.length}/{itemSelecionado.anexos.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const todasUrls = (itemSelecionado.anexos || []).map((a: any) => a?.url).filter(Boolean)
+                        const todasMarcadas = todasUrls.length > 0 && todasUrls.every((u: string) => aprovForm.anexos_selecionados_urls.includes(u))
+                        setAprovForm(prev => ({
+                          ...prev,
+                          anexos_selecionados_urls: todasMarcadas ? [] : todasUrls
+                        }))
+                      }}
+                      style={{ border: 'none', background: 'transparent', color: C.amber, fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                    >
+                      {(itemSelecionado.anexos || []).every((a: any) => !a?.url || aprovForm.anexos_selecionados_urls.includes(a.url))
+                        ? 'Desmarcar todos'
+                        : 'Selecionar todos'}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 130, overflowY: 'auto' }}>
+                    {itemSelecionado.anexos.map((att: any, idx: number) => {
+                      const url = att?.url
+                      if (!url) return null
+                      const checked = aprovForm.anexos_selecionados_urls.includes(url)
+                      return (
+                        <label
+                          key={att.id || `${url}-${idx}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '5px 8px',
+                            borderRadius: 4,
+                            background: checked ? 'rgba(245, 158, 11, 0.1)' : C.bgCard,
+                            border: `1px solid ${checked ? 'rgba(245, 158, 11, 0.45)' : C.border}`,
+                            cursor: 'pointer',
+                            fontSize: 11
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setAprovForm(prev => ({
+                                  ...prev,
+                                  anexos_selecionados_urls: checked
+                                    ? prev.anexos_selecionados_urls.filter(u => u !== url)
+                                    : [...prev.anexos_selecionados_urls, url]
+                                }))
+                              }}
+                            />
+                            <span style={{ color: C.ink, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {att.nome || `Anexo ${idx + 1}`}
+                            </span>
+                          </div>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={e => e.stopPropagation()}
+                            style={{ fontSize: 10, color: C.amber, fontWeight: 700, flexShrink: 0, textDecoration: 'none' }}
+                          >
+                            Abrir ↗
+                          </a>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <span style={labelStyle}>Anexar Ordem de Compra / Cotação / Proposta (Opcional)</span>
                 <input
@@ -5091,7 +5183,7 @@ export default function SuprimentosPage() {
                   accept=".pdf,image/*"
                 />
                 <span style={{ fontSize: 10, color: C.inkSoft }}>
-                  O arquivo será anexado automaticamente no comprovante da conta no Financeiro.
+                  Os anexos selecionados e o arquivo enviado serão anexados automaticamente no comprovante da conta no Financeiro.
                 </span>
               </div>
 
