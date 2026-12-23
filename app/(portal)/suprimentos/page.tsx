@@ -1061,9 +1061,16 @@ export default function SuprimentosPage() {
       }]
 
       const cleanValorMensal = novoForm.valor_mensal ? (parseMoedaBR(novoForm.valor_mensal) || null) : null
+      const defaultEmp =
+        empresas.find(
+          e =>
+            e.id === 'eaeedfef-3488-4d74-938f-11a21a5e570a' ||
+            (e.nome_fantasia || '').toUpperCase() === 'JWA' ||
+            (e.razao_social || '').toUpperCase().includes('JWA S.A')
+        ) || empresas[0]
       const selectedEmp = empresas.find(e => e.id === novoForm.empresa_id)
-      const empNome = selectedEmp ? (selectedEmp.nome_fantasia || selectedEmp.razao_social) : (empresas[0]?.nome_fantasia || empresas[0]?.razao_social || 'JWA')
-      const empId = selectedEmp?.id || empresas[0]?.id || null
+      const empNome = selectedEmp ? (selectedEmp.nome_fantasia || selectedEmp.razao_social) : (defaultEmp?.nome_fantasia || defaultEmp?.razao_social || 'JWA')
+      const empId = selectedEmp?.id || defaultEmp?.id || null
 
       const dadosContrato = {
         tipo_demanda: novoForm.tipo_demanda,

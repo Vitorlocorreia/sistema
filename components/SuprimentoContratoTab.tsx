@@ -78,8 +78,19 @@ export function SuprimentoContratoTab({
   const tipoDemanda = item.tipo_demanda || item.dados_contrato?.tipo_demanda || 'servico'
   const isLocacao = tipoDemanda === 'locacao'
 
+  const empresaPadrao = useMemo(
+    () =>
+      empresas.find(
+        e =>
+          e.id === 'eaeedfef-3488-4d74-938f-11a21a5e570a' ||
+          (e.nome_fantasia || '').toUpperCase() === 'JWA' ||
+          (e.razao_social || '').toUpperCase().includes('JWA S.A')
+      ) || empresas[0],
+    [empresas]
+  )
+
   // Dados Básicos do Contrato
-  const [empresaId, setEmpresaId] = useState<string>(item.empresa_id || item.dados_contrato?.empresa_id || empresas[0]?.id || '')
+  const [empresaId, setEmpresaId] = useState<string>(item.empresa_id || item.dados_contrato?.empresa_id || empresaPadrao?.id || '')
   const [fornecedorNome, setFornecedorNome] = useState<string>(item.fornecedor || '')
   const [dataInicio, setDataInicio] = useState<string>(item.data_inicio || item.dados_contrato?.data_inicio || (item.created_at ? item.created_at.slice(0, 10) : ''))
   const [dataTermino, setDataTermino] = useState<string>(item.data_termino || item.dados_contrato?.data_termino || '')
@@ -89,7 +100,7 @@ export function SuprimentoContratoTab({
   const [draftTextosMedicao, setDraftTextosMedicao] = useState<Record<string, { mes_ano?: string; nota_fiscal?: string }>>({})
 
   useEffect(() => {
-    setEmpresaId(item.empresa_id || item.dados_contrato?.empresa_id || empresas[0]?.id || '')
+    setEmpresaId(item.empresa_id || item.dados_contrato?.empresa_id || empresaPadrao?.id || '')
     setFornecedorNome(item.fornecedor || '')
     setDataInicio(item.data_inicio || item.dados_contrato?.data_inicio || (item.created_at ? item.created_at.slice(0, 10) : ''))
     setDataTermino(item.data_termino || item.dados_contrato?.data_termino || '')
@@ -97,7 +108,7 @@ export function SuprimentoContratoTab({
     setValorMensal(item.valor_mensal ? Number(item.valor_mensal).toFixed(2).replace('.', ',') : '')
     setDraftValoresMedidos({})
     setDraftTextosMedicao({})
-  }, [item?.id])
+  }, [item?.id, item?.empresa_id, item?.dados_contrato?.empresa_id, empresaPadrao?.id])
 
   // Lista de Medições Mensais
   const medicoes: MedicaoMensalItem[] = useMemo(() => {
@@ -249,6 +260,31 @@ export function SuprimentoContratoTab({
       diasRestantes
     }
   }, [item.contrato_encerrado, item.contrato_encerrado_motivo, dataInicio, dataTermino, isLocacao])
+
+  async function handleAlterarEmpresaContratante(novoEmpId: string) {
+    setEmpresaId(novoEmpId)
+    const emp = empresas.find(e => e.id === novoEmpId)
+    const empNome = emp ? (emp.nome_fantasia || emp.razao_social) : ''
+    const antigaNome = item.empresa_nome || item.dados_contrato?.empresa_nome || 'Não definida'
+    const ok = await onRegistrarMexida(
+      'edicao_empresa_contrato',
+      `Alterou a empresa contratante de "${antigaNome}" para "${empNome || 'Não definida'}"`,
+      antigaNome,
+      empNome || 'Não definida',
+      {
+        empresa_id: novoEmpId || null,
+        empresa_nome: empNome || null,
+        dados_contrato: {
+          ...(item.dados_contrato || {}),
+          empresa_id: novoEmpId || null,
+          empresa_nome: empNome || null
+        }
+      }
+    )
+    if (ok) {
+      toast(`Empresa contratante salva como "${empNome || 'Não definida'}".`, 'success')
+    }
+  }
 
   // Salvar alterações nos dados do contrato
   async function handleSalvarDadosContrato() {
@@ -657,7 +693,7 @@ export function SuprimentoContratoTab({
                 fontSize: 11
               }}
               value={empresaId}
-              onChange={e => setEmpresaId(e.target.value)}
+              onChange={e => handleAlterarEmpresaContratante(e.target.value)}
             >
               <option value="">Selecione a empresa...</option>
               {empresas.map(emp => (
