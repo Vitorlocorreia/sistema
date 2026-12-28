@@ -34,7 +34,8 @@ import {
   Check,
   Download,
   UserMinus,
-  UserCheck
+  UserCheck,
+  Phone
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { PageTitle } from '@/components/PageTitle'
@@ -59,6 +60,7 @@ type Funcionario = {
   data_demissao?: string | null
   status: string
   email: string | null
+  telefone?: string | null
   dados_registro?: any
 }
 
@@ -613,6 +615,8 @@ function ArchivePanel({
   onVoltarAdmissao,
   email,
   onEditEmail,
+  telefone,
+  onEditTelefone,
   onAtivar,
   onDesligar,
   onReativar,
@@ -633,6 +637,8 @@ function ArchivePanel({
   onVoltarAdmissao?: () => void
   email?: string | null
   onEditEmail?: () => void
+  telefone?: string | null
+  onEditTelefone?: () => void
   onAtivar?: () => void
   onDesligar?: () => void
   onReativar?: () => void
@@ -647,6 +653,7 @@ function ArchivePanel({
   )
 
   const emailExibicao = email || person.email || ''
+  const telefoneExibicao = telefone || person.telefone || convite?.telefone_destinatario || ''
 
   async function handleDownloadAllZip() {
     if (baixandoZip) return
@@ -782,6 +789,60 @@ function ArchivePanel({
                 >
                   <Edit3 size={10} />
                   {emailExibicao ? 'Alterar' : 'Cadastrar E-mail'}
+                </button>
+              )}
+            </span>
+            <span>·</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Phone size={12} color={C.amber} />
+              <span>Telefone:</span>
+              <strong style={{ color: telefoneExibicao ? C.ink : C.inkSoft }}>
+                {telefoneExibicao || 'Não informado'}
+              </strong>
+              {telefoneExibicao && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(telefoneExibicao)
+                    toast('Telefone copiado com sucesso!', 'success')
+                  }}
+                  title="Copiar telefone"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '2px 5px',
+                    borderRadius: 3,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: `1px solid ${C.border}`,
+                    color: C.inkSoft,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Copy size={9} />
+                </button>
+              )}
+              {onEditTelefone && (
+                <button
+                  type="button"
+                  onClick={onEditTelefone}
+                  title="Alterar ou cadastrar telefone/WhatsApp do colaborador"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '2px 7px',
+                    borderRadius: 4,
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.3)',
+                    color: C.amber,
+                    fontSize: 10,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <Edit3 size={10} />
+                  {telefoneExibicao ? 'Alterar' : 'Cadastrar Telefone'}
                 </button>
               )}
             </span>
@@ -1600,6 +1661,10 @@ function CadastroTable({
   const [inputEmail, setInputEmail] = useState('')
   const [savingEmail, setSavingEmail] = useState(false)
 
+  const [editTelefoneOpen, setEditTelefoneOpen] = useState(false)
+  const [inputTelefone, setInputTelefone] = useState('')
+  const [savingTelefone, setSavingTelefone] = useState(false)
+
   const [editIniciandoOpen, setEditIniciandoOpen] = useState(false)
   const [dataEfetivaInput, setDataEfetivaInput] = useState('')
   const [savingEfetivo, setSavingEfetivo] = useState(false)
@@ -1627,6 +1692,30 @@ function CadastroTable({
       toast(err instanceof Error ? err.message : 'Erro ao salvar e-mail', 'error')
     } finally {
       setSavingEmail(false)
+    }
+  }
+
+  function openModalTelefone() {
+    setInputTelefone(invite.telefone_destinatario || '')
+    setEditTelefoneOpen(true)
+  }
+
+  async function handleSaveTelefoneRH() {
+    setSavingTelefone(true)
+    try {
+      const novoTel = inputTelefone.trim() || null
+      const { error } = await supabase
+        .from('rh_admissao_convites')
+        .update({ telefone_destinatario: novoTel, updated_at: new Date().toISOString() })
+        .eq('id', invite.id)
+      if (error) throw error
+      toast('Telefone/WhatsApp atualizado com sucesso!', 'success')
+      setEditTelefoneOpen(false)
+      await onRefresh?.()
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : 'Erro ao salvar telefone', 'error')
+    } finally {
+      setSavingTelefone(false)
     }
   }
 
@@ -2494,6 +2583,37 @@ function CadastroTable({
                     </button>
                   </div>
 
+                  {/* Caixa de Texto: Telefone / WhatsApp do Candidato */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', background: C.bgWhite, border: `1px solid ${C.border}`, borderRadius: 4 }}>
+                    <div>
+                      <span style={{ fontSize: 11, fontWeight: 800, color: C.ink, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Phone size={13} color={C.amber} /> WhatsApp / Telefone do Candidato
+                      </span>
+                      <p style={{ fontSize: 10, color: C.inkSoft, margin: '3px 0 0', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span>{invite.telefone_destinatario || 'Telefone não informado.'}</span>
+                        {invite.telefone_destinatario && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(invite.telefone_destinatario || '')
+                              toast('Telefone copiado com sucesso!', 'success')
+                            }}
+                            title="Copiar telefone"
+                            style={{ display: 'inline-flex', alignItems: 'center', padding: '1px 5px', borderRadius: 3, background: 'rgba(255,255,255,0.05)', border: `1px solid ${C.border}`, color: C.inkSoft, cursor: 'pointer' }}
+                          >
+                            <Copy size={9} />
+                          </button>
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      onClick={openModalTelefone}
+                      style={{ ...btnBase, padding: '5px 10px', fontSize: 9.5, background: C.bgPanel, color: C.ink, border: `1px solid ${C.border}` }}
+                    >
+                      <Edit3 size={11} color={C.amber} /> {invite.telefone_destinatario ? 'Alterar Telefone' : 'Cadastrar Telefone'}
+                    </button>
+                  </div>
+
                   {/* Lista de Documentos da Etapa 1 */}
                   {modelo.checklist.filter(item => !item.id?.includes('pix')).map(item => {
                     const docs = docsList.filter(d => d.modelo_id === modelo.id && d.item_id === item.id)
@@ -2942,6 +3062,32 @@ function CadastroTable({
         </div>
       )}
 
+      {/* MODAL REACT: EDITAR TELEFONE */}
+      {editTelefoneOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: C.bgPanel, border: `1px solid ${C.border}`, borderRadius: 6, padding: 20, maxWidth: 400, width: '100%', boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}>
+            <h4 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 900, color: C.ink, textTransform: 'uppercase' }}>
+              WhatsApp / Telefone do Candidato
+            </h4>
+            <input
+              type="text"
+              style={inputStyle}
+              placeholder="(81) 99999-9999"
+              value={inputTelefone}
+              onChange={e => setInputTelefone(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button onClick={() => setEditTelefoneOpen(false)} style={{ ...btnBase, background: C.bgWhite, color: C.ink, border: `1px solid ${C.border}` }}>
+                Cancelar
+              </button>
+              <button onClick={() => void handleSaveTelefoneRH()} disabled={savingTelefone} style={{ ...btnBase, background: C.amber, color: '#0A0A0A' }}>
+                {savingTelefone ? 'Salvando...' : 'Salvar Telefone'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL REACT: EDITAR E-MAIL */}
       {editEmailOpen && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
@@ -3092,6 +3238,18 @@ export default function RhPage() {
     open: false,
     person: null,
     email: '',
+    salvando: false
+  })
+
+  const [editTelefoneFuncionarioModal, setEditTelefoneFuncionarioModal] = useState<{
+    open: boolean
+    person: Funcionario | null
+    telefone: string
+    salvando: boolean
+  }>({
+    open: false,
+    person: null,
+    telefone: '',
     salvando: false
   })
 
@@ -4816,6 +4974,73 @@ export default function RhPage() {
     }
   }
 
+  const getTelefoneFuncionario = useCallback((p: Funcionario) => {
+    if (p.telefone && p.telefone.trim()) return p.telefone.trim()
+    const cpfClean = (p.cpf || '').replace(/\D/g, '')
+    const convite = todosConvites.find(c =>
+      c.funcionario_id === p.id ||
+      (cpfClean && c.cpf && c.cpf.replace(/\D/g, '') === cpfClean) ||
+      (c.nome_destinatario && p.nome && c.nome_destinatario.trim().toLowerCase() === p.nome.trim().toLowerCase())
+    )
+    if (convite?.telefone_destinatario?.trim()) return convite.telefone_destinatario.trim()
+    const colab = colaboradores.find(c =>
+      (cpfClean && (c as any).cpf && String((c as any).cpf).replace(/\D/g, '') === cpfClean) ||
+      (c.nome && p.nome && c.nome.trim().toLowerCase() === p.nome.trim().toLowerCase())
+    )
+    if ((colab as any)?.telefone?.trim()) return String((colab as any).telefone).trim()
+    return ''
+  }, [todosConvites, colaboradores])
+
+  function abrirModalEditarTelefoneFuncionario(person: Funcionario) {
+    const atual = getTelefoneFuncionario(person)
+    setEditTelefoneFuncionarioModal({
+      open: true,
+      person,
+      telefone: atual,
+      salvando: false
+    })
+  }
+
+  async function handleSalvarTelefoneFuncionario() {
+    if (!editTelefoneFuncionarioModal.person) return
+    const novoTel = editTelefoneFuncionarioModal.telefone.trim()
+    setEditTelefoneFuncionarioModal(prev => ({ ...prev, salvando: true }))
+    try {
+      const p = editTelefoneFuncionarioModal.person
+      const { error: funcErr } = await supabase
+        .from('funcionarios')
+        .update({ telefone: novoTel || null })
+        .eq('id', p.id)
+
+      if (funcErr) throw funcErr
+
+      const cpfClean = (p.cpf || '').replace(/\D/g, '')
+      const convitesIds = todosConvites
+        .filter(c => c.funcionario_id === p.id || (cpfClean && c.cpf && c.cpf.replace(/\D/g, '') === cpfClean))
+        .map(c => c.id)
+
+      if (convitesIds.length > 0) {
+        await supabase
+          .from('rh_admissao_convites')
+          .update({ telefone_destinatario: novoTel || null, updated_at: new Date().toISOString() })
+          .in('id', convitesIds)
+      }
+
+      setPessoas(prev => prev.map(item => item.id === p.id ? { ...item, telefone: novoTel || null } : item))
+      if (selected?.id === p.id) {
+        setSelected(prev => prev ? { ...prev, telefone: novoTel || null } : null)
+      }
+
+      toast('Telefone/WhatsApp do colaborador atualizado com sucesso!', 'success')
+      setEditTelefoneFuncionarioModal(prev => ({ ...prev, open: false }))
+      await load()
+    } catch (err: any) {
+      toast('Erro ao salvar telefone: ' + (err?.message || 'Falha na gravação'), 'error')
+    } finally {
+      setEditTelefoneFuncionarioModal(prev => ({ ...prev, salvando: false }))
+    }
+  }
+
   async function handleDeslocarParaAptos(person: Funcionario) {
     if (!(await confirm(
       'Deslocar: Retornar para Aptos',
@@ -6454,6 +6679,34 @@ export default function RhPage() {
                             </span>
                           )
                         })()}
+                        {(() => {
+                          const telResolved = getTelefoneFuncionario(person)
+                          return (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                abrirModalEditarTelefoneFuncionario(person)
+                              }}
+                              title="Clique para cadastrar ou alterar o telefone/WhatsApp"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                background: telResolved ? 'rgba(255, 255, 255, 0.05)' : 'rgba(245, 158, 11, 0.1)',
+                                color: telResolved ? C.ink : C.amber,
+                                border: `1px solid ${telResolved ? C.border : 'rgba(245, 158, 11, 0.3)'}`,
+                                padding: '1px 6px',
+                                borderRadius: 3,
+                                fontSize: 10,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Phone size={10} color={C.amber} />
+                              <span>{telResolved || 'Sem telefone'}</span>
+                              <Edit3 size={8} style={{ opacity: 0.7 }} />
+                            </span>
+                          )
+                        })()}
                         {podeVerSalario && (
                           <span
                             onClick={(e) => {
@@ -6598,6 +6851,8 @@ export default function RhPage() {
                   colaboradores={colaboradores}
                   email={getEmailFuncionario(selected)}
                   onEditEmail={() => abrirModalEditarEmailFuncionario(selected)}
+                  telefone={getTelefoneFuncionario(selected)}
+                  onEditTelefone={() => abrirModalEditarTelefoneFuncionario(selected)}
                   dadosBanco={(() => {
                     const cpfClean = (selected.cpf || '').replace(/\D/g, '')
                     return dadosBancariosMap[selected.id] || (cpfClean ? dadosBancariosMap[cpfClean] : null) || dadosBancariosMap[selected.nome.toLowerCase().trim()] || null
@@ -6837,6 +7092,67 @@ export default function RhPage() {
                   style={{ ...btnBase, background: C.amber, color: '#0A0A0A', fontWeight: 900 }}
                 >
                   {editEmailFuncionarioModal.salvando ? 'Salvando...' : 'Salvar E-mail'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR / CADASTRAR TELEFONE DO COLABORADOR ATIVO */}
+      {editTelefoneFuncionarioModal.open && editTelefoneFuncionarioModal.person && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: C.bgPanel, border: `1px solid ${C.border}`, borderRadius: 8, padding: 22, maxWidth: 440, width: '100%', boxShadow: '0 10px 30px rgba(0,0,0,0.4)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, paddingBottom: 10, borderBottom: `1px solid ${C.border}` }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 14, fontWeight: 900, color: C.ink, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Phone size={16} color={C.amber} />
+                  Cadastrar / Alterar Telefone
+                </h3>
+                <p style={{ fontSize: 11, color: C.inkSoft, margin: '2px 0 0' }}>
+                  Colaborador: <strong style={{ color: C.ink }}>{editTelefoneFuncionarioModal.person.nome}</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setEditTelefoneFuncionarioModal(prev => ({ ...prev, open: false }))}
+                style={{ border: 'none', background: 'none', color: C.inkSoft, cursor: 'pointer', padding: 4 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <span style={labelStyle}>WhatsApp / Telefone *</span>
+                <input
+                  type="text"
+                  style={inputStyle}
+                  placeholder="(81) 99999-9999"
+                  value={editTelefoneFuncionarioModal.telefone}
+                  onChange={e => setEditTelefoneFuncionarioModal(prev => ({ ...prev, telefone: e.target.value }))}
+                  onKeyDown={e => { if (e.key === 'Enter') void handleSalvarTelefoneFuncionario() }}
+                  autoFocus
+                />
+                <span style={{ fontSize: 10, color: C.inkSoft, marginTop: 4, display: 'block' }}>
+                  Este número ficará visível no cadastro oficial do colaborador para contato do RH e da obra.
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6, paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
+                <button
+                  type="button"
+                  onClick={() => setEditTelefoneFuncionarioModal(prev => ({ ...prev, open: false }))}
+                  style={{ ...btnBase, background: C.bgWhite, color: C.ink, border: `1px solid ${C.border}` }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSalvarTelefoneFuncionario()}
+                  disabled={editTelefoneFuncionarioModal.salvando}
+                  style={{ ...btnBase, background: C.amber, color: '#0A0A0A', fontWeight: 900 }}
+                >
+                  {editTelefoneFuncionarioModal.salvando ? 'Salvando...' : 'Salvar Telefone'}
                 </button>
               </div>
             </div>

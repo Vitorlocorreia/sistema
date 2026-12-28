@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Calendar,
   DollarSign,
@@ -106,9 +106,12 @@ export function SuprimentoContratoTab({
     setDataTermino(item.data_termino || item.dados_contrato?.data_termino || '')
     setValorTotal(item.valor ? Number(item.valor).toFixed(2).replace('.', ',') : '')
     setValorMensal(item.valor_mensal ? Number(item.valor_mensal).toFixed(2).replace('.', ',') : '')
+  }, [item?.id, item?.empresa_id, item?.dados_contrato?.empresa_id, empresaPadrao?.id])
+
+  useEffect(() => {
     setDraftValoresMedidos({})
     setDraftTextosMedicao({})
-  }, [item?.id, item?.empresa_id, item?.dados_contrato?.empresa_id, empresaPadrao?.id])
+  }, [item?.id])
 
   // Lista de Medições Mensais
   const medicoes: MedicaoMensalItem[] = useMemo(() => {
@@ -383,18 +386,33 @@ export function SuprimentoContratoTab({
     })
   }
 
+  // Referência síncrona para evitar perda de dados em edições rápidas consecutivas (ex: valor -> NF -> Aprovar)
+  const medicoesRef = useRef<MedicaoMensalItem[]>(medicoes)
+  const dadosContratoRef = useRef<any>(item.dados_contrato || {})
+  useEffect(() => {
+    medicoesRef.current = medicoes
+  }, [medicoes])
+  useEffect(() => {
+    dadosContratoRef.current = item.dados_contrato || {}
+  }, [item?.dados_contrato])
+
   // Atualizar Medição Específica
   async function handleAtualizarMedicao(medicaoId: string, updates: Partial<MedicaoMensalItem>) {
-    const novaLista = medicoes.map(m => m.id === medicaoId ? { ...m, ...updates } : m)
-    
+    const baseLista = medicoesRef.current.length > 0 ? medicoesRef.current : medicoes
+    const novaLista = baseLista.map(m => m.id === medicaoId ? { ...m, ...updates } : m)
+    medicoesRef.current = novaLista
+
+    const novoDadosContrato = {
+      ...(dadosContratoRef.current || {}),
+      acompanhamento_mensal: novaLista
+    }
+    dadosContratoRef.current = novoDadosContrato
+
     // Atualiza otimista no item pai
     const updatedItem = {
       ...item,
       acompanhamento_mensal: novaLista,
-      dados_contrato: {
-        ...(item.dados_contrato || {}),
-        acompanhamento_mensal: novaLista
-      }
+      dados_contrato: novoDadosContrato
     }
     onUpdateItem(updatedItem)
 
@@ -402,7 +420,7 @@ export function SuprimentoContratoTab({
     try {
       const { error } = await supabase.from('suprimentos').update({
         acompanhamento_mensal: novaLista,
-        dados_contrato: updatedItem.dados_contrato
+        dados_contrato: novoDadosContrato
       }).eq('id', item.id)
 
       if (error && error.code === 'PGRST204') {
@@ -419,7 +437,8 @@ export function SuprimentoContratoTab({
 
   // Adicionar Parcela / Medição Extra
   async function handleAdicionarParcelaExtra() {
-    const proximoIndice = medicoes.length + 1
+    const baseLista = medicoesRef.current.length > 0 ? medicoesRef.current : medicoes
+    const proximoIndice = baseLista.length + 1
     const novaMedicao: MedicaoMensalItem = {
       id: `mes-${proximoIndice}-${Date.now()}`,
       mes_indice: proximoIndice,
@@ -431,18 +450,22 @@ export function SuprimentoContratoTab({
       pago_em: null,
       observacao: ''
     }
-    const novaLista = [...medicoes, novaMedicao]
-    
+    const novaLista = [...baseLista, novaMedicao]
+    medicoesRef.current = novaLista
+
+    const novoDadosContrato = { ...(dadosContratoRef.current || {}), acompanhamento_mensal: novaLista }
+    dadosContratoRef.current = novoDadosContrato
+
     const updatedItem = {
       ...item,
       acompanhamento_mensal: novaLista,
-      dados_contrato: { ...(item.dados_contrato || {}), acompanhamento_mensal: novaLista }
+      dados_contrato: novoDadosContrato
     }
     onUpdateItem(updatedItem)
 
     await supabase.from('suprimentos').update({
       acompanhamento_mensal: novaLista,
-      dados_contrato: updatedItem.dados_contrato
+      dados_contrato: novoDadosContrato
     }).eq('id', item.id)
 
     toast('Nova medição adicionada!', 'success')
