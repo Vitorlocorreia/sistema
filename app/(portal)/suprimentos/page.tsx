@@ -783,7 +783,30 @@ export default function SuprimentosPage() {
     }
   }, [])
 
-  useRealtimeSync(loadData, 'suprimentos-sync', ['suprimentos', 'contas', 'obras', 'fornecedores'])
+  const loadContasVinculadas = useCallback(async () => {
+    try {
+      const { data: contas } = await supabase
+        .from('contas')
+        .select('id, status, valor, data_vencimento, pago_em, comprovante_url, observacoes, codigo_sequencial')
+        .ilike('observacoes', '%Suprimentos ID:%')
+        .limit(2000)
+
+      if (!contas) return
+      const cMap: Record<string, ContaVinculada> = {}
+      contas.forEach(c => {
+        if (c.observacoes) {
+          const match = c.observacoes.match(/Suprimentos ID:\s*([a-f0-9-]+)/i)
+          if (match && match[1]) {
+            cMap[match[1]] = c as ContaVinculada
+          }
+        }
+      })
+      setContasVinculadas(cMap)
+    } catch {}
+  }, [])
+
+  useRealtimeSync(loadData, 'suprimentos-sync', ['suprimentos', 'obras', 'fornecedores'])
+  useRealtimeSync(loadContasVinculadas, 'suprimentos-contas-sync', ['contas'])
 
   useEffect(() => {
     loadData()

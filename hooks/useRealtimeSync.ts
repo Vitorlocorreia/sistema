@@ -1,32 +1,57 @@
-import { useEffect, startTransition } from 'react'
+import { useEffect, useRef, startTransition } from 'react'
 import { supabase } from '@/lib/supabase'
 
 /**
- * Silently refreshes data when Supabase Realtime fires a postgres_changes event
- * or when the browser tab regains focus.
- *
- * Uses React's startTransition so the update is treated as non-urgent —
- * React keeps the current UI visible and swaps in the new data only when ready,
- * producing a seamless, Gmail-like update with zero visible flash.
+ * Silently refreshes data when Supabase Realtime fires a postgres_changes event.
+ * Uses refs to avoid tearing down channels on re-renders, debounces bursts (2.5s),
+ * and prevents overlapping background fetches.
  */
 export function useRealtimeSync(
   load: (isBackground?: boolean) => Promise<void> | void,
   channelName: string,
   tables?: string[],
 ) {
+  const loadRef = useRef(load)
+  loadRef.current = load
+
+  const inFlightRef = useRef(false)
+  const pendingRef = useRef(false)
+  const tablesKey = JSON.stringify(tables || [])
+
   useEffect(() => {
-    // Debounce alargado (800ms): agrupa rajadas e evita múltiplos downloads pesados
     let timer: ReturnType<typeof setTimeout> | null = null
+    let cancelled = false
+
+    const runRefresh = async () => {
+      if (cancelled) return
+      if (inFlightRef.current) {
+        pendingRef.current = true
+        return
+      }
+      inFlightRef.current = true
+      try {
+        await loadRef.current(true)
+      } finally {
+        inFlightRef.current = false
+        if (pendingRef.current && !cancelled) {
+          pendingRef.current = false
+          timer = setTimeout(() => {
+            if (!cancelled && (typeof document === 'undefined' || !document.hidden)) {
+              startTransition(() => { void runRefresh() })
+            }
+          }, 1200)
+        }
+      }
+    }
+
     const trigger = () => {
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
-        // Se a aba estiver em segundo plano/oculta, não gasta tráfego à toa
         if (typeof document !== 'undefined' && document.hidden) return
-        startTransition(() => { void load(true) })
-      }, 800)
+        startTransition(() => { void runRefresh() })
+      }, 2500)
     }
 
-    // 2. Subscribe to Supabase Realtime WebSocket events SOMENTE nas tabelas solicitadas
     let channel = supabase.channel(channelName)
 
     if (tables && tables.length > 0) {
@@ -41,11 +66,12 @@ export function useRealtimeSync(
     }
 
     return () => {
+      cancelled = true
       if (timer) clearTimeout(timer)
       if (tables && tables.length > 0) {
         supabase.removeChannel(channel)
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, channelName, JSON.stringify(tables)])
+  }, [channelName, tablesKey])
 }

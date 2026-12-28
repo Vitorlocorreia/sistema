@@ -3273,19 +3273,27 @@ function FornecedoresTab({ colaboradorAtivo, permissaoAtiva, confirm, goToHistor
       return q
     }
 
-    let qF = supabase.from('fornecedores').select('*').order('razao_social')
-    let qE = supabase.from('empresas').select('*').order('razao_social')
+    const buildFornQuery = (sb: typeof supabase) => {
+      let q = sb.from('fornecedores').select('*').order('razao_social')
+      if (colaboradorAtivo.cargo !== 'admin_geral') {
+        const ids = colaboradorAtivo.empresas_ids || (colaboradorAtivo.empresa_id ? [colaboradorAtivo.empresa_id] : [])
+        if (ids.length > 0) {
+          q = q.or(`empresa_id.in.(${ids.join(',')}),empresa_id.is.null`)
+        }
+      }
+      return q
+    }
 
+    let qE = supabase.from('empresas').select('*').order('razao_social')
     if (colaboradorAtivo.cargo !== 'admin_geral') {
       const ids = colaboradorAtivo.empresas_ids || (colaboradorAtivo.empresa_id ? [colaboradorAtivo.empresa_id] : [])
       if (ids.length > 0) {
-        qF = qF.or(`empresa_id.in.(${ids.join(',')}),empresa_id.is.null`)
         qE = qE.in('id', ids)
       }
     }
 
     const [{ data: f }, { data: e }, { data: c }] = await Promise.all([
-      fetchAllChunks<Fornecedor>(() => qF),
+      fetchAllChunks<Fornecedor>(buildFornQuery),
       qE.limit(1000),
       fetchAllChunks<Conta>(buildContasQuery)
     ])
@@ -5717,22 +5725,31 @@ function HistoricoTab({ colaboradorAtivo, permissaoAtiva, confirm, prompt, initi
       return q
     }
 
+    const buildFornQuery = (sb: typeof supabase) => {
+      let q = sb.from('fornecedores').select('id, razao_social, nome_fantasia').order('razao_social')
+      if (colaboradorAtivo.cargo !== 'admin_geral') {
+        const ids = colaboradorAtivo.empresas_ids || (colaboradorAtivo.empresa_id ? [colaboradorAtivo.empresa_id] : [])
+        if (ids.length > 0) {
+          q = q.or(`empresa_id.in.(${ids.join(',')}),empresa_id.is.null`)
+        }
+      }
+      return q
+    }
+
     let qE = supabase.from('empresas').select('*').order('razao_social')
-    let qF = supabase.from('fornecedores').select('id, razao_social, nome_fantasia').order('razao_social')
     let qO = supabase.from('obras').select('*').order('nome')
 
     if (colaboradorAtivo.cargo !== 'admin_geral') {
       const ids = colaboradorAtivo.empresas_ids || (colaboradorAtivo.empresa_id ? [colaboradorAtivo.empresa_id] : [])
       if (ids.length > 0) {
         qE = qE.in('id', ids)
-        qF = qF.or(`empresa_id.in.(${ids.join(',')}),empresa_id.is.null`)
       }
     }
 
     const [{ data: c }, { data: e }, { data: f }, { data: o }] = await Promise.all([
       fetchAllChunks<ContaComRelacoes>(buildContasQuery),
       qE.limit(1000),
-      fetchAllChunks<Fornecedor>(() => qF),
+      fetchAllChunks<Fornecedor>(buildFornQuery),
       qO.limit(1000)
     ])
     
